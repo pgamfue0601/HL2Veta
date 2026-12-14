@@ -9,15 +9,13 @@ ix.chatSize = ix.chatSize or {}
 
 -- Estilo de cada tipo de chat:
 --   scale: tamaño de la letra respecto al chat normal.
---   range: distancia a la que se ve el texto sobre la cabeza (displaychat), respecto al chat normal. Coincide con la
---          distancia a la que se oye cada tipo de chat (susurro 0.25, grito 2, /scream 4).
---   weight: grosor de la letra (el chat normal usa 600).
 --   suffix: nombre de la fuente ("ixChatFont" .. suffix).
--- Los tipos de chat que no estén aquí usan la letra y la distancia normales.
+-- Los tipos de chat que no estén aquí usan la letra normal. (La distancia a la que se ve el texto sobre la cabeza la
+-- decide displaychat con el alcance real de cada tipo de chat.)
 ix.chatSize.styles = {
-	w = {scale = 0.8, range = 0.25, weight = 500, suffix = "Whisper"},
-	y = {scale = 1.3, range = 2, weight = 700, suffix = "Yell"},
-	scream = {scale = 1.7, range = 4, weight = 800, suffix = "Scream"}
+	w = {scale = 0.8, suffix = "Whisper"},
+	y = {scale = 1.3, suffix = "Yell"},
+	scream = {scale = 1.7, suffix = "Scream"}
 }
 
 function ix.chatSize.GetStyle(chatType)
@@ -26,15 +24,17 @@ end
 
 if (CLIENT) then
 	-- Se crean junto con las fuentes de Helix, así respetan la fuente del servidor y la escala del chat de cada jugador.
+	-- Mismos parámetros que "ixChatFont" de Helix salvo el tamaño: con fuentes finas como "Roboto Th", un grosor
+	-- (weight) distinto hace que se dibuje otra variante y parezca otra fuente.
 	function PLUGIN:LoadFonts(font, genericFont)
 		local baseSize = math.max(ScreenScale(7), 17) * ix.option.Get("chatFontScale", 1)
 
 		for _, style in pairs(ix.chatSize.styles) do
 			surface.CreateFont("ixChatFont" .. style.suffix, {
 				font = font,
-				size = baseSize * style.scale,
+				size = math.Round(baseSize * style.scale),
 				extended = true,
-				weight = style.weight or 600,
+				weight = 600,
 				antialias = true
 			})
 		end

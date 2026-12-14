@@ -80,61 +80,70 @@ end
 
 if (SERVER) then return end
 
--- Fuente especial para Mechanicus
-surface.CreateFont("ixMechanicusDisplayFont", {
-	font = "LED Calculator",
-	size = ScreenScale(8),
-	weight = 500,
-	extended = true
-})
-
 local stored = PLUGIN.chatDisplay or {}
 PLUGIN.chatDisplay = stored
 
--- Función para verificar si un jugador es Mechanicus
-local function IsMechanicus(ply)
-	if (!IsValid(ply)) then return false end
-	return ply:Team() == FACTION_MECHANICUS
-end
+-- Distancia a la que se ve una acción fija (/StaticCharActionSet).
+local staticActionRange = 300
 
--- Distancia base a la que se ve el texto (la del chat normal).
-local baseDisplayRange = 300
+-- Distancia (en unidades) a la que se oye un tipo de chat. El texto sobre la cabeza solo se ve dentro de ella.
+-- ix.chat.Register guarda en "range" ese alcance al cuadrado cuando el tipo de chat tiene una distancia fija
+-- (ic, w, y, scream, me...). Los que no la tienen (radio...) usan la distancia del chat normal.
+local function GetChatRange(chatType)
+	local class = ix.chat.classes[chatType]
 
--- Estilo (tamaño y distancia) del tipo de chat, definido en el plugin chatsizes. nil = chat normal.
-local function GetChatStyle(chatType)
-	return ix.chatSize and ix.chatSize.GetStyle(chatType) or nil
-end
-
-local function GetDisplayRange(style)
-	return baseDisplayRange * (style and style.range or 1)
-end
-
--- Variantes de tamaño de la fuente Mechanicus, creadas la primera vez que se necesitan.
-local mechanicusFonts = {}
-
-local function GetDisplayFont(ply, style)
-	if (IsMechanicus(ply)) then
-		if (!style) then
-			return "ixMechanicusDisplayFont"
-		end
-
-		local name = "ixMechanicusDisplayFont" .. style.suffix
-
-		if (!mechanicusFonts[name]) then
-			surface.CreateFont(name, {
-				font = "LED Calculator",
-				size = ScreenScale(8) * style.scale,
-				weight = 500,
-				extended = true
-			})
-
-			mechanicusFonts[name] = true
-		end
-
-		return name
+	if (class and isnumber(class.range)) then
+		return math.sqrt(class.range)
 	end
 
+	return ix.config.Get("chatRange", 280)
+end
+
+-- Fuente del tipo de chat (más pequeña al susurrar, más grande al gritar), definida en el plugin chatsizes.
+local function GetChatFont(chatType)
+	local style = ix.chatSize and ix.chatSize.GetStyle(chatType)
+
 	return style and ("ixChatFont" .. style.suffix) or "ixChatFont"
+end
+
+-- Opacidad según la distancia entre el que lee y el que habla: entera hasta el 75 % del alcance, luego se desvanece y
+-- a partir del alcance desaparece. Se mide entre las posiciones de los jugadores, igual que hace el servidor al
+-- decidir quién oye el mensaje.
+local function GetRangeAlpha(listener, speaker, range)
+	if (speaker == listener) then
+		return 1
+	end
+
+	local distance = listener:GetPos():Distance(speaker:GetPos())
+
+	return math.Clamp((range - distance) / (range * 0.25), 0, 1)
+end
+
+local function DrawDisplayText(text, font, pos, color, alpha)
+	local scrW = ScrW()
+	local col1, col2 = ColorAlpha(color, alpha), Color(0, 0, 0, alpha)
+
+	surface.SetFont(font)
+
+	local _, fullH = surface.GetTextSize(text)
+	local lines = ix.util.WrapText(text, scrW * 0.25, font)
+	local offset = 4
+	local curY = pos.y - ((fullH + offset) * #lines) / 2
+
+	for _, line in ipairs(lines) do
+		local width, height = surface.GetTextSize(line)
+
+		draw.SimpleTextOutlined(line, font, pos.x - width / 2, curY, col1, nil, nil, 1, col2)
+
+		curY = curY + height + offset
+	end
+end
+
+-- Menos opacidad cuanto más lejos del centro de la pantalla.
+local function GetScreenAlpha(pos)
+	local scrW = ScrW()
+
+	return math.Clamp(1 - math.Distance(scrW * 0.5, ScrH() * 0.5, pos.x, pos.y) / scrW * 1.5, 0, 1)
 end
 
 function PLUGIN:MessageReceived(client, messageInfo)
@@ -146,7 +155,7 @@ function PLUGIN:MessageReceived(client, messageInfo)
 			local maxLen = ix.option.Get("chatDisplayLength")
 			local text = messageInfo.text
 
-			if (class.langID) then
+			if (class and class.langID) then
 				local language = ix.languages:FindByID(class.langID)
 
 				if (!language:PlayerCanSpeakLanguage(LocalPlayer())) then
@@ -156,14 +165,13 @@ function PLUGIN:MessageReceived(client, messageInfo)
 
 			local textLen = string.utf8len(text)
 			local duration = math.max(2, math.min(textLen, maxLen) * ix.option.Get("chatDisplayDurationPerSymbol"))
-			local style = GetChatStyle(messageInfo.chatType)
 
 			stored[client] = {
-				text = textLen > maxLen and utf8.sub(text, 1, ix.option.Get("chatDisplayLength")).."..." or text,
+				text = textLen > maxLen and utf8.sub(text, 1, maxLen).."..." or text,
 				color = class and class.color or color_white,
 				fadeTime = duration,
-				style = style,
-				range = GetDisplayRange(style)
+				font = GetChatFont(messageInfo.chatType),
+				range = GetChatRange(messageInfo.chatType)
 			}
 		end
 	end
@@ -198,9 +206,7 @@ function PLUGIN:ShouldChatMessageDisplay(client, messageInfo)
 		return false
 	end
 
-	local range = GetDisplayRange(GetChatStyle(messageInfo.chatType))
-
-	if (LocalPlayer():EyePos():DistToSqr(client:EyePos()) >= range * range) then
+	if (GetRangeAlpha(LocalPlayer(), client, GetChatRange(messageInfo.chatType)) <= 0) then
 		return false
 	end
 end
@@ -208,90 +214,52 @@ end
 function PLUGIN:HUDPaint()
 	local client = LocalPlayer()
 	local clientPos = client:EyePos()
-	local scrW = ScrW()
-	local cx, cy = scrW * 0.5, ScrH() * 0.5
 
+	-- Acciones fijas (/StaticCharActionSet), si el jugador no está hablando en ese momento.
 	for _, player in ipairs(player.GetAll()) do
 		local action = player:GetNetVar("staticAction")
 		if (!action) then continue end
 		if (stored[player]) then continue end
 
 		local targetPos = hook.Run("GetTypingIndicatorPosition", player)
-		local pos = targetPos:ToScreen()
 		local distSqr = clientPos:DistToSqr(targetPos)
-		
-		if (distSqr > 300 * 300) then continue end
 
-		local camMult = (1 - math.Distance(cx, cy, pos.x, pos.y) / scrW * 1.5)
-		local distanceMult = (1 - distSqr * 0.003 * 0.003) -- 0.003 == 1/300
-		local alpha = 255 * camMult * distanceMult
-		local col1, col2 = Color(175, 255, 150, alpha), Color(0, 0, 0, alpha)
-		local font = IsMechanicus(player) and "ixMechanicusDisplayFont" or "ixChatFont"
+		if (distSqr > staticActionRange * staticActionRange) then continue end
 
-		surface.SetFont(font)
+		local pos = targetPos:ToScreen()
+		local alpha = 255 * GetScreenAlpha(pos) * (1 - distSqr / (staticActionRange * staticActionRange))
 
-		local _, fullH = surface.GetTextSize(action)
-		local lines = ix.util.WrapText(action, scrW * 0.25, font)
-		local offset = 4
-		local curY = pos.y - ((fullH + offset) * #lines) / 2
-
-		for _, line in pairs(lines) do
-			local width, height = surface.GetTextSize(line)
-
-			draw.SimpleTextOutlined(line, font, pos.x - width / 2, curY, col1, nil, nil, 1, col2)
-
-			curY = curY + height + offset
-		end
+		DrawDisplayText(action, "ixChatFont", pos, Color(175, 255, 150), alpha)
 	end
-	
-	if (ix.option.Get("chatDisplayEnabled", false) and stored and !table.IsEmpty(stored)) then
-		local toRem = {}
 
-		for k, v in pairs(stored) do
-			if (IsValid(k)) then
-				local targetPos = hook.Run("GetTypingIndicatorPosition", k)
-				local pos = targetPos:ToScreen()
-				local distSqr = clientPos:DistToSqr(targetPos)
-				
-				local range = v.range or baseDisplayRange
+	if (!ix.option.Get("chatDisplayEnabled", false) or table.IsEmpty(stored)) then
+		return
+	end
 
-				if (distSqr <= range * range) then
-					local camMult = (1 - math.Distance(cx, cy, pos.x, pos.y) / scrW * 1.5)
-					local distanceMult = (1 - distSqr / (range * range)) -- se desvanece al acercarse al límite
-					local alpha = 255 * camMult * distanceMult * math.min(v.fadeTime, 1)
-					local col1, col2 = ColorAlpha(v.color, alpha), Color(0, 0, 0, alpha)
-					local font = GetDisplayFont(k, v.style)
+	local toRem = {}
 
-					surface.SetFont(font)
+	for speaker, v in pairs(stored) do
+		v.fadeTime = v.fadeTime - FrameTime()
 
-					local _, fullH = surface.GetTextSize(v.text)
-					local lines = ix.util.WrapText(v.text, scrW * 0.25, font)
-					local offset = 4
-					local curY = pos.y - ((fullH + offset) * #lines) / 2
-
-					for k1, v1 in pairs(lines) do
-						local w, h = surface.GetTextSize(v1)
-
-						draw.SimpleTextOutlined(v1, font, pos.x - w / 2, curY, col1, nil, nil, 1, col2)
-
-						curY = curY + h + offset
-					end
-
-					v.fadeTime = v.fadeTime - FrameTime()
-
-					if (v.fadeTime <= 0) then
-						table.insert(toRem, k)
-					end
-				else
-					table.insert(toRem, k)
-				end
-			else
-				table.insert(toRem, k)
-			end
+		if (!IsValid(speaker) or v.fadeTime <= 0) then
+			toRem[#toRem + 1] = speaker
+			continue
 		end
 
-		for k, v in pairs(toRem) do
-			stored[v] = nil
+		-- Fuera del alcance del susurro/grito/etc. no se ve (si vuelve a acercarse mientras dura, se vuelve a ver).
+		local rangeAlpha = GetRangeAlpha(client, speaker, v.range)
+
+		if (rangeAlpha <= 0) then
+			continue
 		end
+
+		local pos = hook.Run("GetTypingIndicatorPosition", speaker):ToScreen()
+		local alpha = 255 * GetScreenAlpha(pos) * rangeAlpha * math.min(v.fadeTime, 1)
+
+		DrawDisplayText(v.text, v.font, pos, v.color, alpha)
+	end
+
+	for _, speaker in ipairs(toRem) do
+		stored[speaker] = nil
 	end
 end
