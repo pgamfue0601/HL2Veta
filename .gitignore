@@ -1,0 +1,45 @@
+# Non english language files, use https://crowdin.com/project/garrysmod for suggesting changes to that
+!/resource/localization/en
+/resource/localization
+/resource/closecaption_*
+
+# Root directory - ignore everything but garrysmod directory and repo files
+/*
+!/.gitignore
+!/README.md
+!/CONTRIBUTING.md
+
+
+# garrysmod directory - Only allow repo files
+/garrysmod/*
+!/cfg
+!/gamemodes
+!/html
+!/lua
+!/resource
+!/scripts
+!/settings
+!/detail.vbsp
+!/gameinfo.txt
+!/lights.rad
+
+# Ignore fonts and icons
+/resource/*.ttf
+/resource/fonts/*
+/resource/*.bmp
+/resource/*.ico
+/resource/*.icns
+
+# Don't add user config files
+/cfg/*
+/settings/addonpresets.txt
+/settings/permissions.bin
+/settings/mapkeys.res
+
+# Don't add spawnlists
+/settings/spawnlist/*
+
+# Only default gamemodes
+/gamemodes/base
+/gamemodes/sandbox
+/gamemodes/terrortown
