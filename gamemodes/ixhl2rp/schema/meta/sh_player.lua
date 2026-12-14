@@ -8,6 +8,16 @@ if (!playerMeta.IsRestricted) then
 	end
 end
 
+-- Parts of this Helix (sv_hooks.lua, the outfit base item) call ResetBodygroups, but the file that defines it
+-- (core/meta/sh_player.lua) is never included by this Helix version. Only defined if Helix doesn't already provide one.
+if (!playerMeta.ResetBodygroups) then
+	function playerMeta:ResetBodygroups()
+		for i = 0, (self:GetNumBodyGroups() - 1) do
+			self:SetBodygroup(i, 0)
+		end
+	end
+end
+
 function playerMeta:IsCombine()
 	local faction = self:Team()
 	return faction == FACTION_MPF or faction == FACTION_OTA
