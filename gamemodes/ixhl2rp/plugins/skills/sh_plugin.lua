@@ -55,6 +55,16 @@ ix.config.Add("skillMinorBonus", 0.05, "Experiencia extra por cada punto del atr
 	category = "skills"
 })
 
+ix.config.Add("skillMajorLevels", 2, "Niveles de habilidad que da cada punto del atributo principal de la habilidad.", nil, {
+	data = {min = 0, max = 10, decimals = 1},
+	category = "skills"
+})
+
+ix.config.Add("skillMinorLevels", 1, "Niveles de habilidad que da cada punto del atributo secundario de la habilidad.", nil, {
+	data = {min = 0, max = 10, decimals = 1},
+	category = "skills"
+})
+
 ix.config.Add("skillSpeedXP", 1, "Experiencia de Velocidad por cada segundo esprintando.", nil, {
 	data = {min = 0, max = 50, decimals = 2},
 	category = "skills"
@@ -112,15 +122,15 @@ ix.lang.AddTable("spanish", {
 	attrPerceptionShort = "PER",
 	attrAgilityShort = "AGI",
 	attrIntelligenceShort = "INT",
-	attrStrengthDesc = "Lo fuerte que eres. Potencia las armas de fuego, el combate cuerpo a cuerpo, la fabricación y la velocidad.",
-	attrPerceptionDesc = "Lo atento que eres. Potencia la cocina, el contrabando y las armas de fuego.",
-	attrAgilityDesc = "Lo ágil que eres. Potencia el contrabando, la velocidad, la medicina y el combate cuerpo a cuerpo.",
-	attrIntelligenceDesc = "Lo listo que eres. Potencia la medicina, la fabricación y la cocina.",
+	attrStrengthDesc = "Lo fuerte que eres. Sube Armas de fuego, Cuerpo a Cuerpo, Velocidad y Fabricación.",
+	attrPerceptionDesc = "Lo atento que eres. Sube Cocina, Trueque, Armas de fuego y Cuerpo a Cuerpo.",
+	attrAgilityDesc = "Lo ágil que eres. Sube Trueque, Velocidad y Medicina.",
+	attrIntelligenceDesc = "Lo listo que eres. Sube Medicina, Fabricación y Cocina.",
 
 	attrSelection = "Selección de atributos",
 	attrPointsRemaining = "%d punto(s) restante(s)",
-	attrMajorBoost = "Gran mejora a %s",
-	attrMinorBoost = "Mejora menor a %s",
+	attrMajorBoost = "+%s por punto en %s",
+	attrMinorBoost = "+%s por punto en %s",
 	attrNone = "nada",
 	attrAnd = "y",
 	attrPermanentNote = "Los atributos son permanentes y solo se pueden potenciar temporalmente con objetos.",
@@ -131,27 +141,28 @@ ix.lang.AddTable("spanish", {
 	skillCrafting = "Fabricación",
 	skillGuns = "Armas de fuego",
 	skillMedicine = "Medicina",
-	skillMelee = "Melé",
-	skillSmuggling = "Contrabando",
+	skillMelee = "Cuerpo a Cuerpo",
+	skillBarter = "Trueque",
 	skillSpeed = "Velocidad",
 	skillCookingDesc = "Preparar comida y bebida de mejor calidad.",
 	skillCraftingDesc = "Fabricar y reparar objetos.",
 	skillGunsDesc = "Manejo de armas de fuego. Sube al herir con balas y aumenta ligeramente su daño.",
 	skillMedicineDesc = "Primeros auxilios y tratamientos. Sube al usar objetos médicos y aumenta la vida que curan.",
 	skillMeleeDesc = "Combate cuerpo a cuerpo. Sube al golpear con puños o armas blancas y aumenta su daño.",
-	skillSmugglingDesc = "Mover y esconder mercancía ilegal.",
+	skillBarterDesc = "Comerciar, regatear e intercambiar mercancía.",
 	skillSpeedDesc = "Forma física. Sube al esprintar, aumenta la velocidad de carrera y reduce el gasto de stamina.",
 
 	skillsOf = "Habilidades de %s",
 	skillsCapReminder = "Recuerda que el nivel máximo combinado para un personaje es %d.",
 	skillsTotal = "Niveles de habilidad: %d/%d",
 	skillLevels = "Niveles de Habilidad: %d/%d",
-	skillMajorWith = "Esta habilidad incrementa mayormente con %s",
-	skillMinorWith = "Esta habilidad incrementa levemente con %s",
+	skillLevelsBonus = "(+%d por atributos)",
+	skillMajorWith = "+%s niveles por cada punto de %s",
+	skillMinorWith = "+%s nivel por cada punto de %s",
 	skillAutoLevel = "Auto-Nivelación",
 	skillLevelUpButton = "¡SUBIR NIVEL!",
 	skillMaxed = "MÁXIMO",
-	skillTooltip = "%s\n\nModificador de tirada: +%d\nMultiplicador de experiencia: x%.2f",
+	skillTooltip = "%s\n\nNivel entrenado: %d\nNiveles por atributos: +%d\nModificador de tirada: +%d\nMultiplicador de experiencia: x%.2f",
 
 	skillLevelUp = "Tu habilidad de %s ha subido al nivel %d.",
 	skillAtMax = "Esa habilidad ya está al nivel máximo.",
@@ -161,14 +172,11 @@ ix.lang.AddTable("spanish", {
 	skillNotFound = "No existe ninguna habilidad llamada '%s'.",
 	attributeNotFound = "No existe ningún atributo llamado '%s'.",
 	skillRollFormat = "%s tira %s: %d + %d = %d",
-	diceRollFormat = "%s tira un d%d: %d",
-	diceInvalid = "Solo puedes tirar un d20 o un d100.",
 	skillSet = "Has puesto %s de %s a nivel %d.",
 	skillReset = "Has reiniciado las habilidades de %s.",
 
 	cmdSkillRoll = "Tira un d20 sumando el modificador de una habilidad.",
-	cmdAttributeRoll = "Tira un d20 sumando el modificador de un atributo.",
-	cmdDiceRoll = "Tira un dado genérico: d20 (por defecto) o d100.",
+	cmdAttributeRoll = "Tira un d20 sumando el valor de un atributo.",
 	cmdCharSetSkill = "Fija el nivel de una habilidad de un personaje.",
 	cmdCharResetSkills = "Reinicia todas las habilidades de un personaje."
 })
@@ -182,15 +190,15 @@ ix.lang.AddTable("english", {
 	attrPerceptionShort = "PER",
 	attrAgilityShort = "AGI",
 	attrIntelligenceShort = "INT",
-	attrStrengthDesc = "How strong you are. Boosts guns, melee, crafting and speed.",
-	attrPerceptionDesc = "How observant you are. Boosts cooking, smuggling and guns.",
-	attrAgilityDesc = "How agile you are. Boosts smuggling, speed, medicine and melee.",
-	attrIntelligenceDesc = "How smart you are. Boosts medicine, crafting and cooking.",
+	attrStrengthDesc = "How strong you are. Raises Guns, Melee, Speed and Crafting.",
+	attrPerceptionDesc = "How observant you are. Raises Cooking, Bartering, Guns and Melee.",
+	attrAgilityDesc = "How agile you are. Raises Bartering, Speed and Medicine.",
+	attrIntelligenceDesc = "How smart you are. Raises Medicine, Crafting and Cooking.",
 
 	attrSelection = "Attribute selection",
 	attrPointsRemaining = "%d point(s) remaining",
-	attrMajorBoost = "Major boost to %s",
-	attrMinorBoost = "Minor boost to %s",
+	attrMajorBoost = "+%s per point to %s",
+	attrMinorBoost = "+%s per point to %s",
 	attrNone = "nothing",
 	attrAnd = "&",
 	attrPermanentNote = "Attributes stay permanent and can only be temporarily buffed with items.",
@@ -202,26 +210,27 @@ ix.lang.AddTable("english", {
 	skillGuns = "Guns",
 	skillMedicine = "Medicine",
 	skillMelee = "Melee",
-	skillSmuggling = "Smuggling",
+	skillBarter = "Bartering",
 	skillSpeed = "Speed",
 	skillCookingDesc = "Preparing better food and drinks.",
 	skillCraftingDesc = "Crafting and repairing items.",
 	skillGunsDesc = "Firearm handling. Rises when you hit with bullets and slightly increases their damage.",
 	skillMedicineDesc = "First aid and treatment. Rises when using medical items and increases how much they heal.",
 	skillMeleeDesc = "Close combat. Rises when hitting with fists or melee weapons and increases their damage.",
-	skillSmugglingDesc = "Moving and hiding illegal goods.",
+	skillBarterDesc = "Trading, haggling and exchanging goods.",
 	skillSpeedDesc = "Fitness. Rises when sprinting, increases run speed and reduces stamina drain.",
 
 	skillsOf = "%s's skills",
 	skillsCapReminder = "Remember that the maximum combined level for a character is %d.",
 	skillsTotal = "Skill levels: %d/%d",
 	skillLevels = "Skill Levels: %d/%d",
-	skillMajorWith = "This skill increases mostly with %s",
-	skillMinorWith = "This skill increases slightly with %s",
+	skillLevelsBonus = "(+%d from attributes)",
+	skillMajorWith = "+%s levels per point of %s",
+	skillMinorWith = "+%s level per point of %s",
 	skillAutoLevel = "Auto-Leveling",
 	skillLevelUpButton = "LEVEL UP!",
 	skillMaxed = "MAX",
-	skillTooltip = "%s\n\nRoll modifier: +%d\nExperience multiplier: x%.2f",
+	skillTooltip = "%s\n\nTrained level: %d\nLevels from attributes: +%d\nRoll modifier: +%d\nExperience multiplier: x%.2f",
 
 	skillLevelUp = "Your %s skill has risen to level %d.",
 	skillAtMax = "That skill is already at the maximum level.",
@@ -231,14 +240,11 @@ ix.lang.AddTable("english", {
 	skillNotFound = "There is no skill called '%s'.",
 	attributeNotFound = "There is no attribute called '%s'.",
 	skillRollFormat = "%s rolls %s: %d + %d = %d",
-	diceRollFormat = "%s rolls a d%d: %d",
-	diceInvalid = "You can only roll a d20 or a d100.",
 	skillSet = "You have set %s's %s to level %d.",
 	skillReset = "You have reset %s's skills.",
 
 	cmdSkillRoll = "Rolls a d20 plus a skill modifier.",
-	cmdAttributeRoll = "Rolls a d20 plus an attribute modifier.",
-	cmdDiceRoll = "Rolls a generic die: d20 (default) or d100.",
+	cmdAttributeRoll = "Rolls a d20 plus an attribute's value.",
 	cmdCharSetSkill = "Sets the level of a character's skill.",
 	cmdCharResetSkills = "Resets all of a character's skills."
 })
@@ -364,35 +370,10 @@ ix.chat.Register("skillroll", {
 	OnChatAdd = function(self, speaker, text, bAnonymous, data)
 		data = data or {}
 
-		-- tirada genérica (sin modificador)
-		if (data.dice) then
-			chat.AddText(self.color, "** " .. L("diceRollFormat",
-				IsValid(speaker) and speaker:Name() or "?", tonumber(data.dice) or 20, tonumber(text) or 0
-			))
-
-			return
-		end
-
 		chat.AddText(self.color, "** " .. L("skillRollFormat",
 			IsValid(speaker) and speaker:Name() or "?", L(data.name or "?"),
 			tonumber(data.roll) or 0, tonumber(data.mod) or 0, tonumber(text) or 0
 		))
-	end
-})
-
-ix.command.Add("DiceRoll", {
-	description = "@cmdDiceRoll",
-	arguments = bit.bor(ix.type.number, ix.type.optional),
-	OnRun = function(self, client, sides)
-		sides = sides or 20
-
-		if (sides != 20 and sides != 100) then
-			return "@diceInvalid"
-		end
-
-		ix.chat.Send(client, "skillroll", tostring(math.random(1, sides)), nil, nil, {
-			dice = sides
-		})
 	end
 })
 

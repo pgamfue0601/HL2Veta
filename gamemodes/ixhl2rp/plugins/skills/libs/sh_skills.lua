@@ -17,8 +17,10 @@
 		function SKILL:OnLevelChanged(client, character, level, old) end -- (servidor) al cambiar de nivel
 
 	API útil para otros plugins:
-		character:GetSkill(id)                 -> nivel actual
-		character:GetSkillTotal()              -> suma de niveles
+		character:GetSkill(id)                 -> nivel efectivo (entrenado + bonus de atributos, máx. skillMaxLevel)
+		character:GetSkillBase(id)             -> nivel entrenado con experiencia
+		character:GetSkillBonus(id)            -> niveles que dan los atributos
+		character:GetSkillTotal()              -> suma de niveles entrenados (lo que cuenta para el máximo combinado)
 		ix.skills.GetModifier(character, id)   -> modificador para tiradas (d20 + modificador)
 		ix.skills.Check(character, id, dc)     -> (servidor/compartido) tirada contra dificultad
 		ix.skills.AddXP(character, id, amount) -> (servidor) da experiencia (multiplicada por los atributos)
@@ -194,14 +196,43 @@ function ix.skills.GetRequiredXP(level)
 	return math.max(1, math.Round(base * (1 + (level or 0) * scale)))
 end
 
-local function SumAttributes(character, list)
+-- bBase: sin contar las potenciaciones temporales de objetos
+local function SumAttributes(character, list, bBase)
 	local total = 0
+	local base = bBase and character:GetAttributes() or nil
 
 	for _, key in ipairs(list or {}) do
-		total = total + (tonumber(character:GetAttribute(key, 0)) or 0)
+		local value = bBase and base[key] or character:GetAttribute(key, 0)
+
+		total = total + (tonumber(value) or 0)
 	end
 
 	return total
+end
+
+-- Niveles extra que dan los atributos: cada punto del atributo principal da skillMajorLevels (+2)
+-- y cada punto del secundario skillMinorLevels (+1).
+function ix.skills.GetAttributeBonus(character, id, bBase)
+	local skill = ix.skills.list[id]
+
+	if (!skill or !character) then
+		return 0
+	end
+
+	return math.floor(SumAttributes(character, skill.major, bBase) * ix.config.Get("skillMajorLevels", 2)
+		+ SumAttributes(character, skill.minor, bBase) * ix.config.Get("skillMinorLevels", 1))
+end
+
+-- "2", "1.5"...
+function ix.skills.FormatNumber(value)
+	value = tonumber(value) or 0
+
+	return value == math.floor(value) and tostring(value) or string.format("%.1f", value)
+end
+
+-- Nivel máximo que se puede entrenar con experiencia (el resto lo ponen los atributos).
+function ix.skills.GetMaxTrained(character, id)
+	return math.max(ix.skills.GetMaxLevel(id) - ix.skills.GetAttributeBonus(character, id, true), 0)
 end
 
 -- Multiplicador de experiencia según los atributos (incluye potenciaciones temporales de objetos).
@@ -219,21 +250,18 @@ function ix.skills.GetMultiplier(character, id)
 	return math.max(value, 0)
 end
 
--- Modificador estilo D&D para tiradas: nivel / 5 + atributo mayor / 2 + atributo menor / 4.
+-- Modificador para tiradas de habilidad: nivel efectivo / 5 (los atributos ya están dentro del nivel).
 function ix.skills.GetModifier(character, id)
-	local skill = ix.skills.list[id]
-
-	if (!skill or !character) then
+	if (!ix.skills.list[id] or !character) then
 		return 0
 	end
 
 	return math.floor(character:GetSkill(id) / 5)
-		+ math.floor(SumAttributes(character, skill.major) / 2)
-		+ math.floor(SumAttributes(character, skill.minor) / 4)
 end
 
+-- Modificador para tiradas de atributo: el valor completo del atributo.
 function ix.skills.GetAttributeModifier(character, key)
-	return math.floor((tonumber(character:GetAttribute(key, 0)) or 0) / 2)
+	return math.floor(tonumber(character:GetAttribute(key, 0)) or 0)
 end
 
 -- Tirada d20 + modificador contra una dificultad. Devuelve: éxito, total, dado, modificador.
@@ -260,7 +288,7 @@ end
 function ix.skills.CanLevelUp(character, id, data)
 	data = data or ix.skills.GetData(character, id)
 
-	if (data.level >= ix.skills.GetMaxLevel(id)) then
+	if (data.level >= ix.skills.GetMaxTrained(character, id)) then
 		return false, "skillAtMax"
 	end
 
@@ -287,10 +315,25 @@ ix.char.RegisterVar("skills", {
 do
 	local CHAR = ix.meta.character
 
-	function CHAR:GetSkill(id, default)
+	-- nivel entrenado con experiencia
+	function CHAR:GetSkillBase(id)
 		local data = self:GetSkills()[id]
 
-		return istable(data) and tonumber(data.level) or default or 0
+		return istable(data) and tonumber(data.level) or 0
+	end
+
+	-- niveles que dan los atributos (incluye potenciaciones temporales)
+	function CHAR:GetSkillBonus(id)
+		return ix.skills.GetAttributeBonus(self, id)
+	end
+
+	-- nivel efectivo: entrenado + atributos, sin pasar del máximo
+	function CHAR:GetSkill(id)
+		if (!ix.skills.list[id]) then
+			return 0
+		end
+
+		return math.min(self:GetSkillBase(id) + self:GetSkillBonus(id), ix.skills.GetMaxLevel(id))
 	end
 
 	function CHAR:GetSkillXP(id)
@@ -326,7 +369,10 @@ if (SERVER) then
 		character:SetSkills(skills)
 	end
 
-	local function LevelChanged(character, id, oldLevel, newLevel)
+	-- oldLevel es el nivel efectivo antes del cambio
+	local function LevelChanged(character, id, oldLevel)
+		local newLevel = character:GetSkill(id)
+
 		if (oldLevel == newLevel) then
 			return
 		end
@@ -348,9 +394,9 @@ if (SERVER) then
 
 	-- Aplica subidas automáticas y limita la experiencia cuando no se puede subir.
 	local function Process(character, id, data)
-		local maxLevel = ix.skills.GetMaxLevel(id)
+		local maxLevel = ix.skills.GetMaxTrained(character, id)
 		local maxTotal = ix.skills.GetMaxTotal()
-		local total = character:GetSkillTotal() - character:GetSkill(id) + data.level
+		local total = character:GetSkillTotal() - character:GetSkillBase(id) + data.level
 
 		while (data.level < maxLevel) do
 			local required = ix.skills.GetRequiredXP(data.level)
@@ -369,8 +415,8 @@ if (SERVER) then
 			end
 		end
 
+		-- al máximo no se acumula experiencia (si un atributo subió después, no se baja el nivel entrenado)
 		if (data.level >= maxLevel) then
-			data.level = maxLevel
 			data.xp = 0
 		end
 	end
@@ -399,7 +445,7 @@ if (SERVER) then
 		local data = ix.skills.GetData(character, id)
 		local required = ix.skills.GetRequiredXP(data.level)
 
-		if (data.level >= ix.skills.GetMaxLevel(id)) then
+		if (data.level >= ix.skills.GetMaxTrained(character, id)) then
 			return 0
 		end
 
@@ -408,12 +454,12 @@ if (SERVER) then
 			return 0
 		end
 
-		local oldLevel = data.level
+		local oldLevel = character:GetSkill(id)
 
 		data.xp = data.xp + amount
 		Process(character, id, data)
 		Store(character, id, data)
-		LevelChanged(character, id, oldLevel, data.level)
+		LevelChanged(character, id, oldLevel)
 
 		return amount
 	end
@@ -431,14 +477,14 @@ if (SERVER) then
 			return false, reason
 		end
 
-		local oldLevel = data.level
+		local oldLevel = character:GetSkill(id)
 
 		data.xp = data.xp - ix.skills.GetRequiredXP(data.level)
 		data.level = data.level + 1
 
 		Process(character, id, data)
 		Store(character, id, data)
-		LevelChanged(character, id, oldLevel, data.level)
+		LevelChanged(character, id, oldLevel)
 
 		return true
 	end
@@ -449,31 +495,33 @@ if (SERVER) then
 		end
 
 		local data = ix.skills.GetData(character, id)
-		local oldLevel = data.level
+		local oldLevel = character:GetSkill(id)
 
 		data.auto = bAuto == true
 
 		Process(character, id, data)
 		Store(character, id, data)
-		LevelChanged(character, id, oldLevel, data.level)
+		LevelChanged(character, id, oldLevel)
 	end
 
-	--- Fija el nivel (comandos de administración). Ignora el máximo combinado.
+	--- Fija el nivel efectivo (comandos de administración). Ignora el máximo combinado.
 	function ix.skills.SetLevel(character, id, level)
 		if (!ix.skills.list[id]) then
 			return
 		end
 
 		local data = ix.skills.GetData(character, id)
-		local oldLevel = data.level
+		local oldLevel = character:GetSkill(id)
 
-		data.level = math.Clamp(math.floor(tonumber(level) or 0), 0, ix.skills.GetMaxLevel(id))
+		-- "level" es el nivel efectivo deseado: se resta lo que ya ponen los atributos
+		level = math.floor(tonumber(level) or 0) - ix.skills.GetAttributeBonus(character, id, true)
+		data.level = math.Clamp(level, 0, ix.skills.GetMaxTrained(character, id))
 		data.xp = 0
 
 		Store(character, id, data)
-		LevelChanged(character, id, oldLevel, data.level)
+		LevelChanged(character, id, oldLevel)
 
-		return data.level
+		return character:GetSkill(id)
 	end
 
 	function ix.skills.Reset(character)
@@ -486,7 +534,7 @@ if (SERVER) then
 		character:SetSkills({})
 
 		for id, level in pairs(old) do
-			LevelChanged(character, id, level, 0)
+			LevelChanged(character, id, level)
 		end
 	end
 

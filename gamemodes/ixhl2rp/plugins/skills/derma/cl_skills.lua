@@ -96,8 +96,10 @@ function CARD:SetSkill(skill)
 		minor[#minor + 1] = attribute and {name = attribute.name} or nil
 	end
 
-	self.majorText = #major > 0 and L("skillMajorWith", ix.skills.JoinNames(major)) or nil
-	self.minorText = #minor > 0 and L("skillMinorWith", ix.skills.JoinNames(minor)) or nil
+	self.majorText = #major > 0
+		and L("skillMajorWith", ix.skills.FormatNumber(ix.config.Get("skillMajorLevels", 2)), ix.skills.JoinNames(major)) or nil
+	self.minorText = #minor > 0
+		and L("skillMinorWith", ix.skills.FormatNumber(ix.config.Get("skillMinorLevels", 1)), ix.skills.JoinNames(minor)) or nil
 
 	if (skill.image) then
 		local material = Material(skill.image, "smooth mips")
@@ -118,12 +120,15 @@ function CARD:Refresh()
 	end
 
 	self.data = ix.skills.GetData(character, self.skillID)
+	self.level = character:GetSkill(self.skillID)
+	self.bonus = self.level - math.min(self.data.level, self.level)
 	self.maxLevel = ix.skills.GetMaxLevel(self.skillID)
+	self.maxTrained = ix.skills.GetMaxTrained(character, self.skillID)
 	self.required = ix.skills.GetRequiredXP(self.data.level)
 	self.bCanLevelUp = ix.skills.CanLevelUp(character, self.skillID, self.data) == true
 
-	local tooltip = L("skillTooltip", L(self.skill.description), ix.skills.GetModifier(character, self.skillID),
-		ix.skills.GetMultiplier(character, self.skillID))
+	local tooltip = L("skillTooltip", L(self.skill.description), self.data.level, character:GetSkillBonus(self.skillID),
+		ix.skills.GetModifier(character, self.skillID), ix.skills.GetMultiplier(character, self.skillID))
 
 	if (tooltip != self.lastTooltip) then
 		self.lastTooltip = tooltip
@@ -223,8 +228,14 @@ function CARD:Paint(width, height)
 		TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
 
 	if (self.data) then
-		draw.SimpleText(L("skillLevels", self.data.level, self.maxLevel), "ixSkillsSmall", padding * 2 + nameWidth,
-			imageHeight + barHeight * 0.5, accent, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+		local levelsWidth = draw.SimpleText(L("skillLevels", self.level, self.maxLevel), "ixSkillsSmall",
+			padding * 2 + nameWidth, imageHeight + barHeight * 0.5, accent, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+
+		-- parte del nivel que viene de los atributos
+		if (self.bonus > 0) then
+			draw.SimpleText(L("skillLevelsBonus", self.bonus), "ixSkillsSmall", padding * 2.5 + nameWidth + levelsWidth,
+				imageHeight + barHeight * 0.5, Color(90, 220, 90), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+		end
 	end
 
 	surface.SetDrawColor(255, 255, 255, self:IsHovered() and 70 or 30)
@@ -245,7 +256,7 @@ function CARD:PaintProgress(button, width, height)
 	local text
 	local fillColor = ix.config.Get("color") or Accent()
 
-	if (data.level >= (self.maxLevel or 0)) then
+	if (data.level >= (self.maxTrained or 0)) then
 		fraction = 1
 		text = L("skillMaxed")
 	else

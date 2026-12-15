@@ -52,6 +52,28 @@ function PLUGIN:PostPlayerLoadout(client)
 	ix.skills.Setup(client)
 end
 
+-- Los atributos dan niveles de habilidad: si cambian (objetos que potencian, comandos de admin)
+-- se vuelven a aplicar los efectos pasivos como la velocidad de carrera.
+local function RefreshSkills(client)
+	timer.Simple(0, function()
+		if (IsValid(client) and client:GetCharacter()) then
+			ix.skills.Setup(client)
+		end
+	end)
+end
+
+function PLUGIN:CharacterAttributeBoosted(client, character, attribID, boostID, amount)
+	if (IsValid(client)) then
+		RefreshSkills(client)
+	end
+end
+
+function PLUGIN:CharacterAttributeUpdated(client, character, key, value)
+	if (IsValid(client)) then
+		RefreshSkills(client)
+	end
+end
+
 -- Helix no guarda los atributos al insertar el personaje; los guardamos nada más crearlo.
 function PLUGIN:OnCharacterCreated(client, character)
 	character:Save()

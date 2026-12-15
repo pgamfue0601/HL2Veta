@@ -1,7 +1,7 @@
 SKILL.name = "skillMelee"
 SKILL.description = "skillMeleeDesc"
 SKILL.major = {"str"}
-SKILL.minor = {"agi"}
+SKILL.minor = {"per"}
 SKILL.order = 5
 SKILL.color = Color(170, 70, 60)
 -- SKILL.image = "hl2veta/skills/melee.png"

@@ -85,8 +85,10 @@ function ROW:Setup(selector, key, attribute)
 
 	local major, minor = ix.skills.GetAttributeSkills(key)
 
-	self.majorText = L("attrMajorBoost", ix.skills.JoinNames(major))
-	self.minorText = L("attrMinorBoost", ix.skills.JoinNames(minor))
+	self.majorText = L("attrMajorBoost", ix.skills.FormatNumber(ix.config.Get("skillMajorLevels", 2)), ix.skills.JoinNames(major))
+	self.minorText = #minor > 0
+		and L("attrMinorBoost", ix.skills.FormatNumber(ix.config.Get("skillMinorLevels", 1)), ix.skills.JoinNames(minor))
+		or ""
 
 	if (attribute.icon) then
 		local material = Material(attribute.icon, "smooth mips")
