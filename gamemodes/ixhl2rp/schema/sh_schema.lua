@@ -28,13 +28,26 @@ ix.anim.SetModelClass("models/eliteshockcp.mdl", "metrocop")
 ix.anim.SetModelClass("models/leet_police2.mdl", "metrocop")
 ix.anim.SetModelClass("models/sect_police2.mdl", "metrocop")
 ix.anim.SetModelClass("models/policetrench.mdl", "metrocop")
-ix.anim.SetModelClass("models/plummy_sh_civ_pro/krasivii_malechik_npc_cmb.mdl", "metrocop")
+ix.anim.SetModelClass("models/mamont/mamont_helix.mdl", "metrocop")
 
 -- Protección Civil sin máscara (addon "Unmasked MetroPolice NPCs"): los masculinos usan las animaciones
 -- de la metropolice; sin esto Helix los trata como ciudadanos y se quedan en pose T al moverse con un arma.
 -- Los femeninos usan las animaciones de Alyx, así que se quedan como "citizen_female".
 for i = 1, 16 do
 	ix.anim.SetModelClass("models/npc/normal/hl2_malecp" .. i .. ".mdl", "metrocop")
+end
+
+-- Helix solo carga un nivel de carpetas dentro de items/. Cargamos también las subcarpetas de
+-- armor_parts (armor_parts/metrocop/sh_x.lua...) con la base "base_armor_parts".
+do
+	local directory = engine.ActiveGamemode() .. "/schema/items/armor_parts"
+	local _, folders = file.Find(directory .. "/*", "LUA")
+
+	for _, folder in ipairs(folders or {}) do
+		for _, v in ipairs(file.Find(directory .. "/" .. folder .. "/*.lua", "LUA")) do
+			ix.item.Load(directory .. "/" .. folder .. "/" .. v, "base_armor_parts")
+		end
+	end
 end
 
 function Schema:ZeroNumber(number, length)
