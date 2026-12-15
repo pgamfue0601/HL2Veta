@@ -384,6 +384,94 @@ else
     local dspApplied = false
     local release = false
 
+    -- Textos con las fuentes por defecto de Helix.
+    local NAME_FONT = "ixMediumFont"
+    local HINT_FONT = "ixSmallFont"
+    local DESCRIPTION_FONT = "ixItemDescFont"
+
+    -- Descripción en la esquina superior izquierda: ancho y número de líneas limitados para no tapar el objeto.
+    local DESCRIPTION_MAX_LINES = 5
+    local DESCRIPTION_MARGIN = 32
+
+    local function GetDescriptionWidth(w)
+        return math.Clamp(w * 0.28, 260, 520)
+    end
+
+    local function WrapDescription(text, maxWidth)
+        local lines = {}
+
+        if (!isstring(text) or string.Trim(text) == "") then
+            return lines
+        end
+
+        for _, paragraph in ipairs(string.Explode("\n", text)) do
+            for _, line in ipairs(ix.util.WrapText(string.Trim(paragraph), maxWidth, DESCRIPTION_FONT)) do
+                lines[#lines + 1] = line
+
+                if (#lines > DESCRIPTION_MAX_LINES) then
+                    break
+                end
+            end
+
+            if (#lines > DESCRIPTION_MAX_LINES) then
+                break
+            end
+        end
+
+        -- Si no cabe, se corta en la última línea permitida con "...".
+        if (#lines > DESCRIPTION_MAX_LINES) then
+            for i = #lines, DESCRIPTION_MAX_LINES + 1, -1 do
+                lines[i] = nil
+            end
+
+            surface.SetFont(DESCRIPTION_FONT)
+
+            local last = string.TrimRight(lines[DESCRIPTION_MAX_LINES])
+
+            while (last != "" and surface.GetTextSize(last .. "...") > maxWidth) do
+                local offset = utf8.offset(last, -1) or #last
+                last = string.TrimRight(string.sub(last, 1, offset - 1))
+            end
+
+            lines[DESCRIPTION_MAX_LINES] = last .. "..."
+        end
+
+        return lines
+    end
+
+    local function DrawDescription(lines, alpha)
+        if (#lines == 0) then
+            return
+        end
+
+        surface.SetFont(DESCRIPTION_FONT)
+
+        local _, lineHeight = surface.GetTextSize("W")
+        local color = Color(230, 230, 230, alpha)
+
+        for i, line in ipairs(lines) do
+            draw.SimpleText(line, DESCRIPTION_FONT, DESCRIPTION_MARGIN, DESCRIPTION_MARGIN + (i - 1) * lineHeight,
+                color, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+        end
+    end
+
+    -- Nombre y ayuda de teclas abajo en el centro, uno debajo del otro.
+    local function DrawFooter(name, hint, w, h, alpha)
+        local color = Color(255, 255, 255, alpha)
+        local y = h * 0.86
+
+        if (name) then
+            surface.SetFont(NAME_FONT)
+
+            local _, nameHeight = surface.GetTextSize(name)
+
+            draw.SimpleText(name, NAME_FONT, w / 2, y, color, TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP)
+            y = y + nameHeight + 4
+        end
+
+        draw.SimpleText(hint, HINT_FONT, w / 2, y, color, TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP)
+    end
+
     net.Receive("InspectEnt_Start", function()
         inspectEnt = net.ReadEntity()
         if not IsValid(inspectEnt) then return end
@@ -496,6 +584,9 @@ else
                     (inspectEnt.GetDisplayName and inspectEnt:GetDisplayName()) or
                     inspectEnt.PrintName or
                     language.GetPhrase(inspectEnt:GetClass())
+        local description = (item and item.GetDescription and item:GetDescription()) or
+                    (inspectEnt.GetDescription and inspectEnt:GetDescription())
+        local descriptionLines, descriptionWidth
         inspectPanel.Paint = function(s, w, h)
             -- Compute time interpolation
             local fraction = 0
@@ -575,10 +666,15 @@ else
             
             -- Ui: text rendering (put it at the end to ensure it is not covered by 3D)
             if fraction > 0.01 and animState == 2 then
-                if name then
-                    draw.SimpleText(name, "Trebuchet24", w / 2, h * 0.88, Color(255, 255, 255, math.min(255, fraction * 255 * 2)), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+                local alpha = math.min(255, fraction * 255 * 2)
+
+                if descriptionWidth != w then
+                    descriptionLines = WrapDescription(description, GetDescriptionWidth(w))
+                    descriptionWidth = w
                 end
-                draw.SimpleText(canPickup and "[Enter] Agarrar | [E] Cerrar" or "[E] Cerrar", "Trebuchet24", w / 2, h * 0.9, Color(255, 255, 255, math.min(255, fraction * 255 * 2)), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+
+                DrawDescription(descriptionLines, alpha)
+                DrawFooter(name, canPickup and "[Enter] Agarrar | [E] Cerrar" or "[E] Cerrar", w, h, alpha)
             end
         end
     end)
@@ -679,6 +775,8 @@ else
                         (false and inspectItem and inspectItem.iconCam) or
                         PositionSpawnIcon(cModel, Vector(), true)
         local name = inspectItem and inspectItem.GetName and inspectItem:GetName()
+        local description = inspectItem and inspectItem.GetDescription and inspectItem:GetDescription()
+        local descriptionLines, descriptionWidth
         inspectPanel.Paint = function(s, w, h)
             -- Compute time interpolation
             local fraction = 0
@@ -769,10 +867,15 @@ else
             
             -- Ui: text rendering (put it at the end to ensure it is not covered by 3D)
             if fraction > 0.01 and animState == 2 then
-                if name then
-                    draw.SimpleText(name, "Trebuchet24", w / 2, h * 0.88, Color(255, 255, 255, math.min(255, fraction * 255 * 2)), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+                local alpha = math.min(255, fraction * 255 * 2)
+
+                if descriptionWidth != w then
+                    descriptionLines = WrapDescription(description, GetDescriptionWidth(w))
+                    descriptionWidth = w
                 end
-                draw.SimpleText("[E] Cerrar", "Trebuchet24", w / 2, h * 0.9, Color(255, 255, 255, math.min(255, fraction * 255 * 2)), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+
+                DrawDescription(descriptionLines, alpha)
+                DrawFooter(name, "[E] Cerrar", w, h, alpha)
             end
         end
     end)

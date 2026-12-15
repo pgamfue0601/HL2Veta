@@ -41,11 +41,11 @@ if (CLIENT) then
 				local alpha = 255
 
 				surface.SetDrawColor(teamColor.r, teamColor.g, teamColor.b, alpha)
-				surface.SetFont("ixCustomNameFont")
+				surface.SetFont("ixDescFont")
 
 				ix.util.DrawText(name, w / 2, 12, ColorAlpha(teamColor, alpha), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER, nil, alpha)
 
-				surface.SetFont("ixCustomDescFont")
+				surface.SetFont("ixDescFont")
 				for i, v in pairs(description) do
 					ix.util.DrawText(v, w / 2, 14 + (18 * i), Color(255, 255, 255, alpha), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER, nil, alpha)
 				end
