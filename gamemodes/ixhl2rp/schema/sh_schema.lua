@@ -29,6 +29,13 @@ ix.anim.SetModelClass("models/leet_police2.mdl", "metrocop")
 ix.anim.SetModelClass("models/sect_police2.mdl", "metrocop")
 ix.anim.SetModelClass("models/policetrench.mdl", "metrocop")
 
+-- Protección Civil sin máscara (addon "Unmasked MetroPolice NPCs"): los masculinos usan las animaciones
+-- de la metropolice; sin esto Helix los trata como ciudadanos y se quedan en pose T al moverse con un arma.
+-- Los femeninos usan las animaciones de Alyx, así que se quedan como "citizen_female".
+for i = 1, 16 do
+	ix.anim.SetModelClass("models/npc/normal/hl2_malecp" .. i .. ".mdl", "metrocop")
+end
+
 function Schema:ZeroNumber(number, length)
 	local amount = math.max(0, length - string.len(number))
 	return string.rep("0", amount)..tostring(number)
