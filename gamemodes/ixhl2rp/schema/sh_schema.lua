@@ -28,6 +28,7 @@ ix.anim.SetModelClass("models/eliteshockcp.mdl", "metrocop")
 ix.anim.SetModelClass("models/leet_police2.mdl", "metrocop")
 ix.anim.SetModelClass("models/sect_police2.mdl", "metrocop")
 ix.anim.SetModelClass("models/policetrench.mdl", "metrocop")
+ix.anim.SetModelClass("models/plummy_sh_civ_pro/krasivii_malechik_npc_cmb.mdl", "metrocop")
 
 -- Protección Civil sin máscara (addon "Unmasked MetroPolice NPCs"): los masculinos usan las animaciones
 -- de la metropolice; sin esto Helix los trata como ciudadanos y se quedan en pose T al moverse con un arma.
