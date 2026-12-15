@@ -37,6 +37,40 @@ for i = 1, 16 do
 	ix.anim.SetModelClass("models/npc/normal/hl2_malecp" .. i .. ".mdl", "metrocop")
 end
 
+-- Algunos modelos incluyen animaciones de varios esqueletos (ciudadano, soldado Combine y metropolice) y
+-- el motor escoge al azar entre las secuencias de una misma actividad: p. ej. con ACT_IDLE el mamont a veces
+-- hace "Idle1" del soldado Combine (pose de sujetar un arma sin tenerla). Forzamos las secuencias de la
+-- metropolice por nombre. Se mantiene la clase "metrocop" porque /act y la porra dependen de ese nombre.
+local FIXED_IDLE_SEQUENCES = {
+	["models/mamont/mamont_helix.mdl"] = {
+		[ACT_IDLE] = "batonidle1",
+		[ACT_IDLE_ANGRY_MELEE] = "batonangryidle1",
+		[ACT_IDLE_SMG1] = "smg1idle1",
+		[ACT_IDLE_ANGRY_SMG1] = "smg1angryidle1"
+	}
+}
+
+function Schema:TranslateActivity(client, act)
+	local sequences = FIXED_IDLE_SEQUENCES[string.lower(client:GetModel())]
+
+	if (!sequences) then
+		return
+	end
+
+	local result = GAMEMODE:TranslateActivity(client, act)
+	local sequence = result and sequences[result]
+
+	if (sequence) then
+		local index = client:LookupSequence(sequence)
+
+		if (index > 0) then
+			client:GetTable().CalcSeqOverride = index
+		end
+	end
+
+	return result
+end
+
 -- Helix solo carga un nivel de carpetas dentro de items/. Cargamos también las subcarpetas de
 -- armor_parts (armor_parts/metrocop/sh_x.lua...) con la base "base_armor_parts".
 do
@@ -100,7 +134,7 @@ do
 	end
 
 	function CLASS:OnChatAdd(speaker, text)
-		text = speaker:IsCombine() and string.format("<:: %s ::>", text) or text
+		text = speaker:HasCombineVoice() and string.format("<:: %s ::>", text) or text
 		chat.AddText(self.color, string.format(self.format, speaker:Name(), text))
 	end
 
@@ -131,7 +165,7 @@ do
 	end
 
 	function CLASS:OnChatAdd(speaker, text)
-		text = speaker:IsCombine() and string.format("<:: %s ::>", text) or text
+		text = speaker:HasCombineVoice() and string.format("<:: %s ::>", text) or text
 		chat.AddText(self.color, string.format(self.format, speaker:Name(), text))
 	end
 
