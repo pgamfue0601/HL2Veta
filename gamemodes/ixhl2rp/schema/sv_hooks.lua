@@ -271,7 +271,7 @@ function Schema:PlayerMessageSend(speaker, chatType, text, anonymous, receivers,
 					else
 						local sounds = {info.sound}
 
-						if (speaker:IsCombine()) then
+						if (speaker:HasCombineVoice()) then
 							speaker.bTypingBeep = nil
 							sounds[#sounds + 1] = "NPC_MetroPolice.Radio.Off"
 						end
@@ -280,7 +280,7 @@ function Schema:PlayerMessageSend(speaker, chatType, text, anonymous, receivers,
 					end
 				end
 
-				if (speaker:IsCombine()) then
+				if (speaker:HasCombineVoice()) then
 					return string.format("<:: %s ::>", info.text)
 				else
 					return info.text
@@ -288,7 +288,7 @@ function Schema:PlayerMessageSend(speaker, chatType, text, anonymous, receivers,
 			end
 		end
 
-		if (speaker:IsCombine()) then
+		if (speaker:HasCombineVoice()) then
 			return string.format("<:: %s ::>", text)
 		end
 	end
@@ -352,7 +352,7 @@ function Schema:PlayerSpray(client)
 end
 
 netstream.Hook("PlayerChatTextChanged", function(client, key)
-	if (client:IsCombine() and !client.bTypingBeep
+	if (client:HasCombineVoice() and !client.bTypingBeep
 	and (key == "y" or key == "w" or key == "r" or key == "t")) then
 		client:EmitSound("NPC_MetroPolice.Radio.On")
 		client.bTypingBeep = true
@@ -360,7 +360,7 @@ netstream.Hook("PlayerChatTextChanged", function(client, key)
 end)
 
 netstream.Hook("PlayerFinishChat", function(client)
-	if (client:IsCombine() and client.bTypingBeep) then
+	if (client.bTypingBeep) then
 		client:EmitSound("NPC_MetroPolice.Radio.Off")
 		client.bTypingBeep = nil
 	end

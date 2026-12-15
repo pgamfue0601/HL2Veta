@@ -23,6 +23,48 @@ function playerMeta:IsCombine()
 	return faction == FACTION_MPF or faction == FACTION_OTA
 end
 
+-- Modelos predefinidos de la Protección Civil (FACTION.models), en minúsculas. Se crea la primera vez que se usa.
+local metropoliceModels
+
+local function IsMetropoliceModel(model)
+	if (!metropoliceModels) then
+		local faction = ix.faction.teams["metropolice"]
+
+		if (!faction) then
+			return false
+		end
+
+		metropoliceModels = {}
+
+		for _, v in ipairs(faction.models or {}) do
+			local path = istable(v) and v[1] or v
+
+			if (isstring(path)) then
+				metropoliceModels[string.lower(path)] = true
+			end
+		end
+	end
+
+	return metropoliceModels[string.lower(model or "")] == true
+end
+
+-- Si habla con la voz filtrada de la máscara ("<:: texto ::>" y pitidos de radio). Con los modelos
+-- predefinidos de la Protección Civil depende de llevar la máscara puesta (bodygroup "Mask"); con cualquier
+-- otro modelo (cambios manuales, OTA...) se mantiene el comportamiento de siempre.
+function playerMeta:HasCombineVoice()
+	if (!self:IsCombine()) then
+		return false
+	end
+
+	if (self:Team() != FACTION_MPF or !IsMetropoliceModel(self:GetModel())) then
+		return true
+	end
+
+	local index = self:FindBodygroupByName("Mask")
+
+	return index < 0 or self:GetBodygroup(index) > 0
+end
+
 function playerMeta:IsDispatch()
 	local name = self:Name()
 	local faction = self:Team()
