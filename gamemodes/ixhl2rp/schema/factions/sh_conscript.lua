@@ -1,4 +1,4 @@
-FACTION.name = "Conscripto"
+FACTION.name = "Conscriptos"
 FACTION.description = "Eres parte del linaje de las antiguas fuerzas de la Tierra reincorporado a tus amos de la Unión Universal."
 FACTION.color = Color(41, 100, 43)
 FACTION.isDefault = true
