@@ -21,7 +21,7 @@
 		character:GetSkillBase(id)             -> nivel entrenado con experiencia
 		character:GetSkillBonus(id)            -> niveles que dan los atributos
 		character:GetSkillTotal()              -> suma de niveles entrenados (lo que cuenta para el máximo combinado)
-		ix.skills.GetModifier(character, id)   -> modificador para tiradas (d20 + modificador)
+		ix.skills.GetModifier(character, id)   -> modificador para tiradas (d100 + nivel de la habilidad)
 		ix.skills.Check(character, id, dc)     -> (servidor/compartido) tirada contra dificultad
 		ix.skills.AddXP(character, id, amount) -> (servidor) da experiencia (multiplicada por los atributos)
 		ix.skills.SetLevel(character, id, lvl) -> (servidor)
@@ -32,8 +32,11 @@ ix.skills.list = ix.skills.list or {}
 ix.skills.accent = Color(240, 190, 60)
 
 function ix.skills.LoadFromDir(directory)
+	local found = {}
+
 	for _, v in ipairs(file.Find(directory .. "/*.lua", "LUA")) do
 		local niceName = v:sub(4, -5)
+		found[niceName] = true
 
 		SKILL = ix.skills.list[niceName] or {}
 			SKILL.uniqueID = niceName
@@ -52,6 +55,15 @@ function ix.skills.LoadFromDir(directory)
 
 			ix.skills.list[niceName] = SKILL
 		SKILL = nil
+	end
+
+	-- olvidar habilidades de este plugin cuyo archivo ya no existe (p. ej. tras renombrar uno y recargar)
+	local pluginID = PLUGIN and PLUGIN.uniqueID
+
+	for id, skill in pairs(ix.skills.list) do
+		if (!found[id] and skill.plugin == pluginID) then
+			ix.skills.list[id] = nil
+		end
 	end
 end
 
@@ -250,13 +262,13 @@ function ix.skills.GetMultiplier(character, id)
 	return math.max(value, 0)
 end
 
--- Modificador para tiradas de habilidad: nivel efectivo / 5 (los atributos ya están dentro del nivel).
+-- Modificador para tiradas de habilidad: el nivel completo de la habilidad (atributos incluidos).
 function ix.skills.GetModifier(character, id)
 	if (!ix.skills.list[id] or !character) then
 		return 0
 	end
 
-	return math.floor(character:GetSkill(id) / 5)
+	return character:GetSkill(id)
 end
 
 -- Modificador para tiradas de atributo: el valor completo del atributo.
@@ -264,13 +276,13 @@ function ix.skills.GetAttributeModifier(character, key)
 	return math.floor(tonumber(character:GetAttribute(key, 0)) or 0)
 end
 
--- Tirada d20 + modificador contra una dificultad. Devuelve: éxito, total, dado, modificador.
+-- Tirada d100 + nivel de la habilidad contra una dificultad. Devuelve: éxito, total, dado, modificador.
 function ix.skills.Check(character, id, difficulty)
-	local roll = math.random(1, 20)
+	local roll = math.random(1, 100)
 	local modifier = ix.skills.GetModifier(character, id)
 	local total = roll + modifier
 
-	return total >= (difficulty or 10), total, roll, modifier
+	return total >= (difficulty or 50), total, roll, modifier
 end
 
 -- Copia normalizada de los datos de una habilidad: {level, xp, auto}

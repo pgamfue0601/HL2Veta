@@ -121,7 +121,6 @@ function CARD:Refresh()
 
 	self.data = ix.skills.GetData(character, self.skillID)
 	self.level = character:GetSkill(self.skillID)
-	self.bonus = self.level - math.min(self.data.level, self.level)
 	self.maxLevel = ix.skills.GetMaxLevel(self.skillID)
 	self.maxTrained = ix.skills.GetMaxTrained(character, self.skillID)
 	self.required = ix.skills.GetRequiredXP(self.data.level)
@@ -228,14 +227,8 @@ function CARD:Paint(width, height)
 		TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
 
 	if (self.data) then
-		local levelsWidth = draw.SimpleText(L("skillLevels", self.level, self.maxLevel), "ixSkillsSmall",
+		draw.SimpleText(L("skillLevels", self.level, self.maxLevel), "ixSkillsSmall",
 			padding * 2 + nameWidth, imageHeight + barHeight * 0.5, accent, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
-
-		-- parte del nivel que viene de los atributos
-		if (self.bonus > 0) then
-			draw.SimpleText(L("skillLevelsBonus", self.bonus), "ixSkillsSmall", padding * 2.5 + nameWidth + levelsWidth,
-				imageHeight + barHeight * 0.5, Color(90, 220, 90), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
-		end
 	end
 
 	surface.SetDrawColor(255, 255, 255, self:IsHovered() and 70 or 30)

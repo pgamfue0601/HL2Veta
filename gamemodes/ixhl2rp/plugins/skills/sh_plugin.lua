@@ -156,13 +156,12 @@ ix.lang.AddTable("spanish", {
 	skillsCapReminder = "Recuerda que el nivel máximo combinado para un personaje es %d.",
 	skillsTotal = "Niveles de habilidad: %d/%d",
 	skillLevels = "Niveles de Habilidad: %d/%d",
-	skillLevelsBonus = "(+%d por atributos)",
 	skillMajorWith = "+%s niveles por cada punto de %s",
 	skillMinorWith = "+%s nivel por cada punto de %s",
 	skillAutoLevel = "Auto-Nivelación",
 	skillLevelUpButton = "¡SUBIR NIVEL!",
 	skillMaxed = "MÁXIMO",
-	skillTooltip = "%s\n\nNivel entrenado: %d\nNiveles por atributos: +%d\nModificador de tirada: +%d\nMultiplicador de experiencia: x%.2f",
+	skillTooltip = "%s\n\nNivel entrenado: %d\nNiveles por atributos: +%d\nTirada: d100 + %d\nMultiplicador de experiencia: x%.2f",
 
 	skillLevelUp = "Tu habilidad de %s ha subido al nivel %d.",
 	skillAtMax = "Esa habilidad ya está al nivel máximo.",
@@ -175,7 +174,7 @@ ix.lang.AddTable("spanish", {
 	skillSet = "Has puesto %s de %s a nivel %d.",
 	skillReset = "Has reiniciado las habilidades de %s.",
 
-	cmdSkillRoll = "Tira un d20 sumando el modificador de una habilidad.",
+	cmdSkillRoll = "Tira un d100 sumando el nivel de una habilidad.",
 	cmdAttributeRoll = "Tira un d20 sumando el valor de un atributo.",
 	cmdCharSetSkill = "Fija el nivel de una habilidad de un personaje.",
 	cmdCharResetSkills = "Reinicia todas las habilidades de un personaje."
@@ -224,13 +223,12 @@ ix.lang.AddTable("english", {
 	skillsCapReminder = "Remember that the maximum combined level for a character is %d.",
 	skillsTotal = "Skill levels: %d/%d",
 	skillLevels = "Skill Levels: %d/%d",
-	skillLevelsBonus = "(+%d from attributes)",
 	skillMajorWith = "+%s levels per point of %s",
 	skillMinorWith = "+%s level per point of %s",
 	skillAutoLevel = "Auto-Leveling",
 	skillLevelUpButton = "LEVEL UP!",
 	skillMaxed = "MAX",
-	skillTooltip = "%s\n\nTrained level: %d\nLevels from attributes: +%d\nRoll modifier: +%d\nExperience multiplier: x%.2f",
+	skillTooltip = "%s\n\nTrained level: %d\nLevels from attributes: +%d\nRoll: d100 + %d\nExperience multiplier: x%.2f",
 
 	skillLevelUp = "Your %s skill has risen to level %d.",
 	skillAtMax = "That skill is already at the maximum level.",
@@ -243,7 +241,7 @@ ix.lang.AddTable("english", {
 	skillSet = "You have set %s's %s to level %d.",
 	skillReset = "You have reset %s's skills.",
 
-	cmdSkillRoll = "Rolls a d20 plus a skill modifier.",
+	cmdSkillRoll = "Rolls a d100 plus a skill's level.",
 	cmdAttributeRoll = "Rolls a d20 plus an attribute's value.",
 	cmdCharSetSkill = "Sets the level of a character's skill.",
 	cmdCharResetSkills = "Resets all of a character's skills."
