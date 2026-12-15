@@ -11,6 +11,8 @@
 	ITEM.armorSlot = "neck"               -- (opcional) hueco; dos piezas del mismo hueco no se llevan a la vez
 	ITEM.factionModels = {"metropolice"}  -- (opcional) solo los modelos de estas facciones (nombre del archivo de la facción)
 	ITEM.models = {"models/x.mdl"}        -- (opcional) lista de modelos permitidos además de los de las facciones
+	ITEM.requiresEquipped = {"maskneck_support"} -- (opcional) piezas que deben estar equipadas para poner o quitar
+	                                             -- esta; mientras esta esté puesta, esas no se pueden quitar
 ]]
 
 ITEM.name = "Armor Part"
@@ -23,12 +25,16 @@ ITEM.bodygroupValue = 1
 
 ix.lang.AddTable("spanish", {
 	armorPartIncompatible = "Esta pieza no es compatible con el modelo de tu personaje.",
-	armorPartSlotUsed = "Ya llevas equipada una pieza en ese lugar."
+	armorPartSlotUsed = "Ya llevas equipada una pieza en ese lugar.",
+	armorPartRequires = "Necesitas tener equipado: %s.",
+	armorPartDependent = "No puedes quitártelo mientras lleves equipado: %s."
 })
 
 ix.lang.AddTable("english", {
 	armorPartIncompatible = "This piece is not compatible with your character's model.",
-	armorPartSlotUsed = "You are already wearing a piece in that slot."
+	armorPartSlotUsed = "You are already wearing a piece in that slot.",
+	armorPartRequires = "You need to have equipped: %s.",
+	armorPartDependent = "You can't take it off while wearing: %s."
 })
 
 if (CLIENT) then
@@ -83,6 +89,58 @@ function ITEM:CanWear(client)
 	end
 
 	return true
+end
+
+-- Piezas de esta base que el personaje lleva equipadas.
+local function GetEquippedParts(client)
+	local character = IsValid(client) and client:GetCharacter()
+	local inventory = character and character:GetInventory()
+	local parts = {}
+
+	for _, v in pairs(inventory and inventory:GetItems() or {}) do
+		if (v.GetArmorSlot and v:GetData("equip")) then
+			parts[#parts + 1] = v
+		end
+	end
+
+	return parts
+end
+
+local function GetItemName(uniqueID)
+	local itemTable = ix.item.list[uniqueID]
+	return itemTable and itemTable.name or uniqueID
+end
+
+-- Devuelve el nombre de la primera pieza requerida (ITEM.requiresEquipped) que no está equipada.
+function ITEM:GetMissingRequirement(client)
+	if (!self.requiresEquipped) then
+		return
+	end
+
+	local equipped = {}
+
+	for _, v in ipairs(GetEquippedParts(client)) do
+		equipped[v.uniqueID] = true
+	end
+
+	for _, uniqueID in ipairs(self.requiresEquipped) do
+		if (!equipped[uniqueID]) then
+			return GetItemName(uniqueID)
+		end
+	end
+end
+
+-- Piezas equipadas que necesitan esta para seguir puestas (p. ej. la máscara necesita el soporte).
+function ITEM:GetDependents(client)
+	local dependents = {}
+
+	for _, v in ipairs(GetEquippedParts(client)) do
+		if (v.id != self.id and v.requiresEquipped and table.HasValue(v.requiresEquipped, self.uniqueID)) then
+			dependents[#dependents + 1] = v
+		end
+	end
+
+	return dependents
 end
 
 -- Los bodygroups guardados en el personaje ("groups") los vuelve a poner Helix al cargarlo.
@@ -152,7 +210,22 @@ ITEM.functions.EquipUn = {
 	tip = "unequipTip",
 	icon = "icon16/cross.png",
 	OnRun = function(item)
-		item:TakeOff(item.player)
+		local client = item.player
+		local missing = item:GetMissingRequirement(client)
+
+		if (missing) then
+			client:NotifyLocalized("armorPartRequires", missing)
+			return false
+		end
+
+		local dependent = item:GetDependents(client)[1]
+
+		if (dependent) then
+			client:NotifyLocalized("armorPartDependent", dependent.name)
+			return false
+		end
+
+		item:TakeOff(client)
 		return false
 	end,
 	OnCanRun = function(item)
@@ -173,6 +246,13 @@ ITEM.functions.Equip = {
 
 		if (!bCanWear) then
 			client:NotifyLocalized(reason)
+			return false
+		end
+
+		local missing = item:GetMissingRequirement(client)
+
+		if (missing) then
+			client:NotifyLocalized("armorPartRequires", missing)
 			return false
 		end
 
@@ -203,8 +283,17 @@ function ITEM:CanTransfer(oldInventory, newInventory)
 	return true
 end
 
+-- Si la pieza desaparece (borrada por un admin, etc.), se quitan también las que dependían de ella.
 function ITEM:OnRemoved()
 	if (self.invID != 0 and self:GetData("equip")) then
-		self:TakeOff(self:GetOwner())
+		local client = self:GetOwner()
+
+		if (IsValid(client)) then
+			for _, v in ipairs(self:GetDependents(client)) do
+				v:TakeOff(client)
+			end
+		end
+
+		self:TakeOff(client)
 	end
 end
