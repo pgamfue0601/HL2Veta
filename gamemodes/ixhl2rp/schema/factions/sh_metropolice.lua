@@ -45,6 +45,8 @@ function FACTION:OnCharacterCreated(client, character)
 
 	inventory:Add("pistol", 1)
 	inventory:Add("pistolammo", 2)
+	inventory:Add("maskcp", 1)
+	inventory:Add("maskneck_support", 1)
 end
 
 function FACTION:GetDefaultName(client)
