@@ -7,7 +7,6 @@ FACTION.models = {
 	"models/rusty/conscript/female_02.mdl",
 	"models/rusty/conscript/female_03.mdl",
 	"models/rusty/conscript/female_04.mdl",
-	"models/rusty/conscript/female_05.mdl",
 	"models/rusty/conscript/female_06.mdl",
 	"models/rusty/conscript/female_07.mdl",
 	"models/rusty/conscript/male_01.mdl",
