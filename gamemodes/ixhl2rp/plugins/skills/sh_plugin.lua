@@ -249,6 +249,14 @@ ix.lang.AddTable("english", {
 
 ix.skills.LoadFromDir(PLUGIN.folder .. "/skills")
 
+-- Habilidades retiradas: si su archivo antiguo sigue en el servidor, se ignora igualmente.
+-- (smuggling = el antiguo Contrabando, sustituido por Trueque)
+PLUGIN.removedSkills = {"smuggling"}
+
+for _, id in ipairs(PLUGIN.removedSkills) do
+	ix.skills.list[id] = nil
+end
+
 -- Une nombres traducidos: "A", "A y B", "A, B y C"
 function ix.skills.JoinNames(list, client)
 	local names = {}

@@ -3,10 +3,10 @@ local PLUGIN = PLUGIN
 
 PLUGIN.name = "Jump Stamina"
 PLUGIN.author = "HL2Veta"
-PLUGIN.description = "Saltar consume stamina y no se recupera en el aire, para evitar el abuso del bhop."
+PLUGIN.description = "Saltar consume stamina (sin suficiente no se puede saltar) y no se recupera en el aire, para evitar el abuso del bhop."
 PLUGIN.schema = "Any"
 
-ix.config.Add("jumpStaminaCost", 8, "Stamina que consume cada salto (quieto, andando o corriendo).", nil, {
+ix.config.Add("jumpStaminaCost", 8, "Stamina que consume cada salto (quieto, andando o corriendo). Sin esa stamina no se puede saltar.", nil, {
 	data = {min = 0, max = 100},
 	category = "characters"
 })
@@ -29,19 +29,26 @@ function PLUGIN:AdjustStaminaOffset(client, offset)
 	end
 end
 
-if (SERVER) then
-	-- SetupMove se ejecuta una vez por comando del jugador; KeyPressed solo es cierto en el tick en el que se pulsa.
-	function PLUGIN:SetupMove(client, moveData, command)
-		if (!moveData:KeyPressed(IN_JUMP) or !client:OnGround() or !IsAffected(client)) then
-			return
-		end
+-- Compartido (cliente y servidor) para que la predicción de movimiento coincida y no haya tirones.
+function PLUGIN:SetupMove(client, moveData, command)
+	if (!moveData:KeyDown(IN_JUMP) or !client:OnGround() or !IsAffected(client)) then
+		return
+	end
 
-		local cost = ix.config.Get("jumpStaminaCost", 8)
+	local cost = ix.config.Get("jumpStaminaCost", 8)
 
-		if (cost <= 0 or !client.ConsumeStamina) then
-			return
-		end
+	if (cost <= 0) then
+		return
+	end
 
+	-- sin stamina suficiente no se puede saltar: quitamos el botón de salto de este movimiento
+	if (client:GetLocalVar("stm", 100) < cost) then
+		moveData:SetButtons(bit.band(moveData:GetButtons(), bit.bnot(IN_JUMP)))
+		return
+	end
+
+	-- KeyPressed solo es cierto en el tick en el que se pulsa: un cobro por salto
+	if (SERVER and moveData:KeyPressed(IN_JUMP) and client.ConsumeStamina) then
 		client:ConsumeStamina(cost)
 
 		-- el plugin de stamina solo marca "sin aliento" cuando la bajada a 0 ocurre en su propio cálculo;
