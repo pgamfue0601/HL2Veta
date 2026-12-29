@@ -6,8 +6,15 @@ PLUGIN.description = "Permite fumar cigarrillos: el cigarrillo se coloca entre l
 PLUGIN.author = "HL2Veta"
 
 -- Modelos del addon "HL2RP Food" (workshop 1906120364). El servidor y los clientes deben tenerlo montado.
-PLUGIN.cigaretteModel = "models/phycinnew.mdl"
-PLUGIN.packModel = "models/closedboxshin.mdl"
+-- Los cigarrillos (phycinnew y phycitnew) tienen la misma malla y solo cambia la textura, así que la
+-- colocación en la boca de cl_plugin.lua sirve para los dos.
+PLUGIN.cigaretteModel = "models/phycinnew.mdl" -- el que se usa si no se indica otro
+PLUGIN.requiredModels = {
+	"models/phycinnew.mdl",     -- cigarrillo normal
+	"models/closedboxshin.mdl", -- cajetilla normal
+	"models/phycitnew.mdl",     -- cigarrillo sin nicotina
+	"models/closedboxshit.mdl"  -- cajetilla sin nicotina
+}
 
 --[[
 	Colocación del cigarrillo.

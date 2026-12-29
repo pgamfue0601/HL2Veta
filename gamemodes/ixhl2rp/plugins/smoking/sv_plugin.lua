@@ -2,7 +2,7 @@
 local PLUGIN = PLUGIN
 
 --[[
-	El estado del cigarrillo es solo un NetVar del jugador: "cigarette" = {inicio, fin} (CurTime).
+	El estado del cigarrillo es solo un NetVar del jugador: "cigarette" = {inicio, fin, modelo} (CurTime).
 	No se crea ninguna entidad en el servidor: cada cliente dibuja el cigarrillo en la boca (cl_plugin.lua),
 	así que no puede quedar nada huérfano al morir, desconectarse o cambiar de personaje.
 ]]
@@ -11,11 +11,12 @@ local function TimerName(client)
 	return "ixCigarette" .. client:EntIndex()
 end
 
-function PLUGIN:StartSmoking(client)
+-- model: modelo del cigarrillo que se ve en la boca (el del objeto que se fuma).
+function PLUGIN:StartSmoking(client, model)
 	local duration = ix.config.Get("cigaretteDuration", 180)
 	local now = CurTime()
 
-	client:SetNetVar("cigarette", {now, now + duration})
+	client:SetNetVar("cigarette", {now, now + duration, model or self.cigaretteModel})
 	client:EmitSound("ambient/fire/mtov_flame2.wav", 60, math.random(150, 170), 0.3)
 
 	timer.Create(TimerName(client), duration, 1, function()
@@ -26,7 +27,7 @@ function PLUGIN:StartSmoking(client)
 end
 
 -- Enciende un cigarrillo si se puede; si no, avisa al jugador del motivo. Devuelve si lo ha encendido.
-function PLUGIN:TryStartSmoking(client)
+function PLUGIN:TryStartSmoking(client, model)
 	local blocker = self:GetSmokingBlocker(client)
 
 	if (blocker) then
@@ -34,7 +35,7 @@ function PLUGIN:TryStartSmoking(client)
 		return false
 	end
 
-	self:StartSmoking(client)
+	self:StartSmoking(client, model)
 	return true
 end
 
@@ -88,7 +89,7 @@ end
 
 -- Aviso en consola si el addon con los modelos no está montado en el servidor.
 function PLUGIN:InitPostEntity()
-	for _, model in ipairs({self.cigaretteModel, self.packModel}) do
+	for _, model in ipairs(self.requiredModels) do
 		if (!util.IsValidModel(model)) then
 			MsgC(Color(255, 100, 100), "[Smoking] Falta el modelo " .. model
 				.. ": añade el addon de la workshop 1906120364 (HL2RP Food) al servidor.\n")

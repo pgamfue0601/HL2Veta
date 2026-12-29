@@ -12,7 +12,7 @@ local PLUGIN = PLUGIN
 	unidades a lo largo del eje X local, centrado en el origen, con el filtro en -X y la punta en +X.
 ]]
 
-local SCALE = 0.9            -- escala del cigarrillo respecto al modelo original (largo y grosor)
+local SCALE = 0.65            -- escala del cigarrillo respecto al modelo original (largo y grosor)
 local HALF_LENGTH = 2.1924 * SCALE -- mitad del largo ya escalado
 local INSERT_DEPTH = 0.35    -- parte del filtro que queda entre los labios
 local DROOP = 12             -- grados que cae hacia abajo respecto a la dirección de la cara
@@ -63,11 +63,17 @@ local function RemoveCigarette(client)
 	states[client] = nil
 end
 
-local function GetCigarette(client)
+local function GetCigarette(client, path)
 	local model = models[client]
 
+	-- Si cambia el tipo de cigarrillo, se vuelve a crear con el modelo nuevo.
+	if (IsValid(model) and string.lower(model:GetModel() or "") != string.lower(path)) then
+		model:Remove()
+		model = nil
+	end
+
 	if (!IsValid(model)) then
-		model = ClientsideModel(PLUGIN.cigaretteModel, RENDERGROUP_OPAQUE)
+		model = ClientsideModel(path, RENDERGROUP_OPAQUE)
 
 		if (!IsValid(model)) then
 			return
@@ -133,7 +139,7 @@ function PLUGIN:PostPlayerDraw(client)
 		return
 	end
 
-	local model = GetCigarette(client)
+	local model = GetCigarette(client, cigarette[3] or self.cigaretteModel)
 
 	if (!model) then
 		return
