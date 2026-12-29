@@ -2,7 +2,7 @@
 ITEM.name = "Ración de mañana del conscriptorio"
 ITEM.model = Model("models/mrations/package_sheetdirty.mdl")
 ITEM.description = "Ración de mañana del reclutado al conscriptorio, con lo mínimo para sobrellevar las tareas rutinarias de la mañana."
-ITEM.items = {"ration_water", "banana", "cigarrette_pack"}
+ITEM.items = {"ration_water", "banana", "cigarette_pack"}
 
 ITEM.functions.Open = {
 	OnRun = function(itemTable)

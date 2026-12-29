@@ -2,6 +2,7 @@
 FACTION.name = "Administrator"
 FACTION.description = "A human Administrator advised by the Universal Union."
 FACTION.color = Color(255, 200, 100, 255)
+FACTION.noHunger = true -- sin hambre ni sed (plugin "hunger")
 FACTION.pay = 50
 FACTION.models = {
 	"models/humans/group17/female_01.mdl",

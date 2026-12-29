@@ -2,12 +2,14 @@
 --[[
 	Base para comida y bebida. Cada alimento va en items/food/ y solo define sus datos:
 
+	ITEM.hunger = 20      -- hambre que quita cada porción (plugin "hunger"; negativo = da hambre)
+	ITEM.thirst = 10      -- sed que quita cada porción (negativo = da sed, p. ej. algo salado)
 	ITEM.isDrink = false  -- true: la opción es "Beber" en vez de "Comer"
 	ITEM.portions = 1     -- porciones que tiene; se gasta una cada vez y desaparece con la última
 	ITEM.useSound = "..." -- (opcional) sonido al consumirlo
 
-	De momento no tiene efectos: cada porción lanza el hook "PlayerConsumeFood"(client, item), pensado para el
-	futuro sistema de hambre y sed.
+	Cada porción lanza el hook "PlayerConsumeFood"(client, item); el plugin "hunger" lo usa para aplicar
+	ITEM.hunger e ITEM.thirst.
 ]]
 
 ITEM.name = "Food Base"
