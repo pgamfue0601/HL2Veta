@@ -13,60 +13,65 @@ PLUGIN.packModel = "models/closedboxshin.mdl"
 	Colocación del cigarrillo.
 
 	Los modelos del servidor no tienen huesos de mandíbula ni de labios (la cara de HL2 se anima con flexes),
-	así que el único hueso de la cabeza es ValveBiped.Bip01_Head1. Las posiciones de abajo son el punto central
-	de la superficie de los labios en el espacio local de ese hueso, medidas sobre la malla de cada modelo:
+	así que el único hueso de la cabeza es ValveBiped.Bip01_Head1. Las posiciones de abajo son puntos de la
+	superficie de los labios en el espacio local de ese hueso, medidos sobre la malla de cada modelo:
 		+X = hacia arriba (hacia la coronilla), -Y = hacia delante (hacia fuera de la cara), Z = lateral.
+
+	El cigarrillo va a un lado de la boca (LIPS_SIDE unidades del centro, entre el centro y la comisura), donde
+	los labios quedan algo más atrás que en el centro por la curvatura de la cara; las Y ya lo tienen en cuenta.
 
 	No se usa el attachment "mouth" de los modelos conocidos porque no es fiable: los CP masculinos no lo tienen,
 	en los conscriptos masculinos es el mismo en todas las caras (en algunas queda 1,2 unidades delante de los
 	labios) y en el resto queda entre 0,1 y 0,5 unidades dentro de la cara.
 ]]
+local LIPS_SIDE = 0.8
+
 local HEAD_LIPS = {
 	-- Caras de HL2 (models/humans/group01, group02, group03, group03m) y de los conscriptos (rusty/conscript).
-	male_01 = Vector(1.00, -6.76, 0),
-	male_02 = Vector(0.80, -5.85, 0),
-	male_03 = Vector(1.10, -6.14, 0),
-	male_04 = Vector(1.20, -5.75, 0),
-	male_05 = Vector(0.80, -5.67, 0),
-	male_06 = Vector(1.00, -6.51, 0),
-	male_07 = Vector(0.60, -5.65, 0),
-	male_08 = Vector(0.70, -5.39, 0),
-	male_09 = Vector(1.00, -5.85, 0),
-	female_01 = Vector(-0.20, -5.90, 0),
-	female_02 = Vector(0.10, -5.98, 0),
-	female_03 = Vector(0.80, -5.89, 0),
-	female_04 = Vector(0.10, -5.75, 0),
-	female_06 = Vector(0.10, -5.82, 0),
-	female_07 = Vector(0.10, -6.22, 0)
+	male_01 = Vector(1.00, -6.53, LIPS_SIDE),
+	male_02 = Vector(0.80, -5.57, LIPS_SIDE),
+	male_03 = Vector(1.10, -5.57, LIPS_SIDE),
+	male_04 = Vector(1.20, -5.38, LIPS_SIDE),
+	male_05 = Vector(0.80, -5.38, LIPS_SIDE),
+	male_06 = Vector(1.00, -6.08, LIPS_SIDE),
+	male_07 = Vector(0.60, -5.30, LIPS_SIDE),
+	male_08 = Vector(0.70, -5.11, LIPS_SIDE),
+	male_09 = Vector(1.00, -5.47, LIPS_SIDE),
+	female_01 = Vector(-0.20, -5.64, LIPS_SIDE),
+	female_02 = Vector(0.10, -5.55, LIPS_SIDE),
+	female_03 = Vector(0.80, -5.56, LIPS_SIDE),
+	female_04 = Vector(0.10, -5.41, LIPS_SIDE),
+	female_06 = Vector(0.10, -5.65, LIPS_SIDE),
+	female_07 = Vector(0.10, -5.87, LIPS_SIDE)
 }
 
 local MODEL_LIPS = {
 	-- Protección Civil sin máscara (addon "Unmasked MetroPolice NPCs"). Las cabezas son variantes de las de HL2.
-	["models/npc/normal/hl2_femalecp1.mdl"] = Vector(0.80, -5.73, 0),
-	["models/npc/normal/hl2_femalecp2.mdl"] = Vector(0.80, -5.98, 0),
-	["models/npc/normal/hl2_femalecp3.mdl"] = Vector(0.80, -5.93, 0),
-	["models/npc/normal/hl2_femalecp4.mdl"] = Vector(0.80, -6.04, 0),
-	["models/npc/normal/hl2_femalecp6.mdl"] = Vector(0.80, -5.90, 0)
+	["models/npc/normal/hl2_femalecp1.mdl"] = Vector(0.80, -5.39, LIPS_SIDE),
+	["models/npc/normal/hl2_femalecp2.mdl"] = Vector(0.80, -4.93, LIPS_SIDE),
+	["models/npc/normal/hl2_femalecp3.mdl"] = Vector(0.80, -4.92, LIPS_SIDE),
+	["models/npc/normal/hl2_femalecp4.mdl"] = Vector(0.80, -5.04, LIPS_SIDE),
+	["models/npc/normal/hl2_femalecp6.mdl"] = Vector(0.80, -5.11, LIPS_SIDE)
+}
+
+-- Protección Civil masculina: cuatro caras de HL2 (cada una en cuatro modelos seguidos).
+local MALE_CP_LIPS = {
+	Vector(0.60, -5.33, LIPS_SIDE), -- hl2_malecp1-4, cara male_07
+	Vector(1.00, -5.79, LIPS_SIDE), -- hl2_malecp5-8, cara male_06
+	Vector(1.20, -4.82, LIPS_SIDE), -- hl2_malecp9-12, cara male_04
+	Vector(1.00, -4.76, LIPS_SIDE)  -- hl2_malecp13-16, cara male_09
 }
 
 for i = 1, 16 do
-	local lips
-
-	if (i <= 4) then
-		lips = Vector(0.60, -5.69, 0) -- cara male_07
-	elseif (i <= 8) then
-		lips = Vector(1.00, -6.09, 0) -- cara male_06
-	elseif (i <= 12) then
-		lips = Vector(1.20, -5.08, 0) -- cara male_04
-	else
-		lips = Vector(1.00, -5.09, 0) -- cara male_09
-	end
-
-	MODEL_LIPS["models/npc/normal/hl2_malecp" .. i .. ".mdl"] = lips
+	MODEL_LIPS["models/npc/normal/hl2_malecp" .. i .. ".mdl"] = MALE_CP_LIPS[math.ceil(i / 4)]
 end
+
+PLUGIN.lipsSide = LIPS_SIDE
 
 -- Cuánto queda el attachment "mouth" por dentro de los labios de media (para modelos que no están en la tabla).
 local MOUTH_ATTACHMENT_DEPTH = 0.3
+-- Cuánto retroceden de media los labios a LIPS_SIDE unidades del centro respecto al centro de la boca.
+local MOUTH_SIDE_RECESS = 0.3
 local HEAD_BONE = "ValveBiped.Bip01_Head1"
 
 PLUGIN.headBone = HEAD_BONE
@@ -91,6 +96,9 @@ ix.config.Add("cigarettesPerPack", 10, "Cigarrillos que trae una cajetilla nueva
 ix.lang.AddTable("spanish", {
 	cigaretteSmoke = "Fumar",
 	cigaretteTake = "Sacar un cigarrillo",
+	cigarettePutBack = "Guardar en la cajetilla",
+	cigaretteNoPack = "No tienes ninguna cajetilla con hueco libre.",
+	cigarettePutBackDone = "Vuelves a meter el cigarrillo en la cajetilla.",
 	cigaretteAlreadySmoking = "Ya estás fumando un cigarrillo.",
 	cigaretteNotSmoking = "No estás fumando.",
 	cigaretteMaskOn = "No puedes fumar con la máscara puesta.",
@@ -107,6 +115,9 @@ ix.lang.AddTable("spanish", {
 ix.lang.AddTable("english", {
 	cigaretteSmoke = "Smoke",
 	cigaretteTake = "Take a cigarette",
+	cigarettePutBack = "Put back in the pack",
+	cigaretteNoPack = "You don't have a pack with free space.",
+	cigarettePutBackDone = "You put the cigarette back in the pack.",
 	cigaretteAlreadySmoking = "You are already smoking a cigarette.",
 	cigaretteNotSmoking = "You are not smoking.",
 	cigaretteMaskOn = "You can't smoke with your mask on.",
@@ -170,8 +181,8 @@ function PLUGIN:GetLipPosition(client)
 	end
 
 	local lips = WorldToLocal(attachment.Pos, angle_zero, matrix:GetTranslation(), matrix:GetAngles())
-	lips.y = lips.y - MOUTH_ATTACHMENT_DEPTH
-	lips.z = 0
+	lips.y = lips.y - MOUTH_ATTACHMENT_DEPTH + MOUTH_SIDE_RECESS
+	lips.z = LIPS_SIDE
 
 	-- Solo se guarda si es coherente (delante de la cara y cerca del hueso); si no, el modelo no puede fumar.
 	if (lips.y > -3 or lips.y < -9 or math.abs(lips.x) > 4) then

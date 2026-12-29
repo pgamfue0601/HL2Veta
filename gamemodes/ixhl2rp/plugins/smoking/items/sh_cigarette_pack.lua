@@ -10,6 +10,15 @@ function ITEM:GetCigarettes()
 	return self:GetData("cigarettes", ix.config.Get("cigarettesPerPack", 10))
 end
 
+-- Cuántos caben: los que trae una cajetilla nueva.
+function ITEM:GetCapacity()
+	return ix.config.Get("cigarettesPerPack", 10)
+end
+
+function ITEM:HasRoom()
+	return self:GetCigarettes() < self:GetCapacity()
+end
+
 -- En el servidor L() espera un jugador como segundo argumento, así que el contador solo se añade en el cliente.
 function ITEM:GetDescription()
 	if (CLIENT) then
@@ -78,5 +87,32 @@ ITEM.functions.Smoke = {
 	end,
 	OnCanRun = function(item)
 		return !IsValid(item.entity) and IsValid(item.player) and item:GetCigarettes() > 0
+	end
+}
+
+-- Arrastrar un cigarrillo encima de la cajetilla lo vuelve a meter.
+ITEM.functions.combine = {
+	OnRun = function(item, data)
+		local client = item.player
+		local id = istable(data) and tonumber(data[1])
+		local inventory = client:GetCharacter():GetInventory()
+		local cigarette = id and inventory:GetItemByID(id)
+
+		-- El id llega del cliente: tiene que ser un cigarrillo del inventario de este jugador.
+		if (!cigarette or cigarette.uniqueID != "cigarette" or !item:HasRoom()) then
+			return false
+		end
+
+		cigarette:Remove()
+		item:SetData("cigarettes", item:GetCigarettes() + 1)
+		client:NotifyLocalized("cigarettePutBackDone")
+
+		return false
+	end,
+	OnCanRun = function(item, data)
+		local id = istable(data) and tonumber(data[1])
+		local other = id and ix.item.instances[id]
+
+		return !IsValid(item.entity) and other != nil and other.uniqueID == "cigarette" and item:HasRoom()
 	end
 }

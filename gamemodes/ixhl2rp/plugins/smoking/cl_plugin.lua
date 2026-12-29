@@ -12,15 +12,22 @@ local PLUGIN = PLUGIN
 	unidades a lo largo del eje X local, centrado en el origen, con el filtro en -X y la punta en +X.
 ]]
 
-local HALF_LENGTH = 2.1924   -- mitad del largo del modelo
+local SCALE = 0.9            -- escala del cigarrillo respecto al modelo original (largo y grosor)
+local HALF_LENGTH = 2.1924 * SCALE -- mitad del largo ya escalado
 local INSERT_DEPTH = 0.35    -- parte del filtro que queda entre los labios
 local DROOP = 12             -- grados que cae hacia abajo respecto a la dirección de la cara
+local OUTWARD = 15           -- grados que se abre hacia el lado en el que está (sigue la curva de la boca)
 local BURNT_LENGTH = 0.45    -- fracción del largo que queda al consumirse (filtro y colilla)
 local SMOKE_DISTANCE = 1024  -- a partir de esta distancia no se emite humo
 local FIRST_PERSON_DISTANCE = 15 -- si la cámara está así de cerca de la boca propia, no se dibuja
 
--- Dirección del cigarrillo en el espacio de Head1 (+X hacia la coronilla, -Y hacia delante de la cara).
-local DIRECTION = Vector(-math.sin(math.rad(DROOP)), -math.cos(math.rad(DROOP)), 0)
+-- Dirección del cigarrillo en el espacio de Head1 (+X hacia la coronilla, -Y hacia delante de la cara,
+-- +Z hacia el lado de la boca en el que se coloca, ver LIPS_SIDE en sh_plugin.lua).
+local DIRECTION = Vector(
+	-math.sin(math.rad(DROOP)),
+	-math.cos(math.rad(DROOP)) * math.cos(math.rad(OUTWARD)),
+	math.cos(math.rad(DROOP)) * math.sin(math.rad(OUTWARD))
+)
 local LOCAL_ANGLE = DIRECTION:Angle()
 
 local EMBER_MATERIAL = Material("sprites/light_glow02_add")
@@ -141,7 +148,7 @@ function PLUGIN:PostPlayerDraw(client)
 	local position, angle = LocalToWorld(filter + DIRECTION * (HALF_LENGTH * length), LOCAL_ANGLE, origin, angles)
 
 	local scale = Matrix()
-	scale:Scale(Vector(length, 1, 1))
+	scale:Scale(Vector(SCALE * length, SCALE, SCALE))
 	model:EnableMatrix("RenderMultiply", scale)
 
 	model:SetPos(position)
@@ -188,9 +195,10 @@ function PLUGIN:Think()
 			continue
 		end
 
+		-- Hilo de humo de la punta: suave y espaciado para no tapar la cara.
 		if ((state.nextWisp or 0) < now) then
-			state.nextWisp = now + math.Rand(0.15, 0.3)
-			SmokeParticle(state.tip, VectorRand() * 1.5 + Vector(0, 0, math.Rand(3, 6)), 0.4, math.Rand(3, 5), 35, math.Rand(2, 3))
+			state.nextWisp = now + math.Rand(0.8, 1.4)
+			SmokeParticle(state.tip, VectorRand() * 0.8 + Vector(0, 0, math.Rand(2, 4)), 0.3, math.Rand(1.5, 2.5), 18, math.Rand(1.5, 2.2))
 		end
 
 		-- Calada: la brasa se aviva y después sale una bocanada por la boca.
