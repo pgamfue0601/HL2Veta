@@ -4,7 +4,7 @@ ITEM.model = Model("models/mrations/package_sheetdirty.mdl")
 ITEM.description = "Ración de tarde del reclutado al conscriptorio, mínimo para una merienda muy modesta."
 ITEM.items = {"ration_water", "sardines", "pickles"}
 
-ITEM.functions.Open = {
+ITEM.functions.Abrir = {
 	OnRun = function(itemTable)
 		local client = itemTable.player
 		local character = client:GetCharacter()
