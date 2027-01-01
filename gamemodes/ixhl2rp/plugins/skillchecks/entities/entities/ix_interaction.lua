@@ -81,18 +81,32 @@ else
 	local markerColor = Color(120, 200, 255)
 	local glowColor = Color(255, 220, 150)
 
-	local entityMeta = FindMetaTable("Entity")
+	-- Material totalmente transparente para el modelo de relleno de los puntos. En GMod las funciones del motor
+	-- (como DrawModel) no se pueden sustituir desde la entidad, y el menú E de Helix llama a DrawModel
+	-- directamente: con este material tampoco se ve ahí.
+	local INVISIBLE = "ixSkillCheckInvisible"
 
-	-- Los puntos no tienen modelo visible (el de relleno solo da tamaño). El menú E de Helix también llama a
-	-- DrawModel, por eso se tapa aquí y no solo en Draw.
-	function ENT:DrawModel(flags)
-		if (!self:GetIsPoint()) then
-			entityMeta.DrawModel(self, flags)
+	CreateMaterial(INVISIBLE, "VertexLitGeneric", {
+		["$basetexture"] = "color/white",
+		["$translucent"] = "1",
+		["$alpha"] = "0",
+		["$nocull"] = "1"
+	})
+
+	function ENT:UpdatePointMaterial()
+		local material = self:GetIsPoint() and ("!" .. INVISIBLE) or ""
+
+		if (self:GetMaterial() != material) then
+			self:SetMaterial(material)
 		end
 	end
 
 	function ENT:Draw()
-		self:DrawModel()
+		self:UpdatePointMaterial()
+
+		if (!self:GetIsPoint()) then
+			self:DrawModel()
+		end
 	end
 
 	function ENT:DrawTranslucent()
@@ -115,6 +129,8 @@ else
 	end
 
 	function ENT:Think()
+		self:UpdatePointMaterial()
+
 		local effect = ix.skillcheck.effects[self:GetEffectID()]
 
 		if (!effect or !effect.Think or !effect.interval) then

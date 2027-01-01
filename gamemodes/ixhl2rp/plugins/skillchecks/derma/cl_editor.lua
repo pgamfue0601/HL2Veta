@@ -151,9 +151,10 @@ function PANEL:Init()
 		copy.id = 0
 		copy.name = string.sub(copy.name .. " (2)", 1, 64)
 
-		-- un elemento colocado no se comparte: la copia queda en el mismo sitio, con su propio elemento
+		-- la copia tiene su propio elemento, que aparece donde mires al guardarla
 		if (copy.element.kind == "spawned") then
-			copy.element.place = true
+			copy.element.place = nil
+			copy.element.aim = true
 		end
 
 		self:Edit(copy, true)
@@ -293,7 +294,6 @@ function PANEL:Edit(interaction, bDirty)
 		self.current.results[key] = self.current.results[key] or {}
 	end
 
-	self.replace = false
 	self.dirty = bDirty == true
 
 	self:BuildList()
@@ -340,7 +340,6 @@ function PANEL:Save()
 
 	net.Start("ixSkillCheckSave")
 		net.WriteUInt(self.current.id or 0, 32)
-		net.WriteBool(self.replace == true)
 		ix.skillcheck.WriteTable(self.current)
 	net.SendToServer()
 end
@@ -747,26 +746,26 @@ function PANEL:ApplyPickedElement(result)
 	local preset = element.kind == "spawned" and element.preset or "point"
 	local effect = element.kind == "spawned" and element.effect or "none"
 
-	self.replace = false
-
 	if (result.kind == "map") then
 		self.current.element = {kind = "map", mapID = result.mapID, class = result.class, model = result.model,
 			label = result.label}
 	elseif (result.kind == "link") then
 		self.current.element = {kind = "link", id = result.id}
 	elseif (result.kind == "spawned") then
+		-- aim: se copia un objeto y el elemento aparece donde mires al guardar
+		-- place: "Colocar donde apunto", la posición ya viene elegida
 		self.current.element = {
 			kind = "spawned",
 			preset = result.preset or preset,
 			model = result.model or element.model or "",
-			effect = effect,
+			effect = result.effect or effect,
+			skin = result.skin or element.skin or 0,
 			pos = result.pos,
 			ang = result.ang,
 			snap = result.snap,
-			place = true
+			place = result.aim != true,
+			aim = result.aim == true
 		}
-
-		self.replace = result.replace == true
 	end
 
 	self:SetDirty()
@@ -784,6 +783,10 @@ function PANEL:GetElementText(element)
 
 		if (preset and preset.custom) then
 			name = name .. " (" .. (element.model or "") .. ")"
+		end
+
+		if (element.aim) then
+			return L("scKindSpawned") .. ": " .. name .. "  " .. L("scElementAimPos")
 		end
 
 		local pos = ix.skillcheck.TableToVector(element.pos)
@@ -835,6 +838,56 @@ function PANEL:BuildElement()
 		end)
 	end
 
+	-- pegar directamente la ruta de un modelo: igual que apuntar a un objeto, aparece donde mires al guardar
+	local modelRow = self:Field(parent, L("scElementModelPath"))
+
+	local modelEntry = modelRow:Add("DTextEntry")
+	modelEntry:Dock(FILL)
+	modelEntry:SetPlaceholderText("models/props_c17/oildrum001.mdl")
+
+	local modelInfo = modelRow:Add("DLabel")
+	modelInfo:Dock(RIGHT)
+	modelInfo:SetWide(24)
+	modelInfo:SetFont("ixSmallBoldFont")
+	modelInfo:SetContentAlignment(5)
+	modelInfo:SetText("")
+
+	local modelButton = modelRow:Add("DButton")
+	modelButton:Dock(RIGHT)
+	modelButton:DockMargin(4, 0, 4, 0)
+	modelButton:SetWide(120)
+	modelButton:SetText(L("scElementUseModel"))
+	modelButton:SetEnabled(false)
+
+	local function CleanPath(text)
+		-- admite rutas con comillas o barras invertidas, tal y como se copian de la consola o del menú Q
+		text = string.lower(string.Trim(text or "")):gsub("\\", "/"):gsub("^[\"']+", ""):gsub("[\"']+$", "")
+		return string.Trim(text)
+	end
+
+	modelEntry:SetUpdateOnType(true)
+	modelEntry.OnValueChange = function(this, text)
+		local path = CleanPath(text)
+		local bValid = path:find("^models/.+%.mdl$") != nil and util.IsValidModel(path)
+
+		modelInfo:SetText(path == "" and "" or (bValid and "✓" or "✗"))
+		modelInfo:SetTextColor(bValid and Color(140, 220, 140) or Color(240, 100, 90))
+		modelButton:SetEnabled(bValid)
+	end
+
+	local function UseModel()
+		local path = CleanPath(modelEntry:GetValue())
+
+		if (!path:find("^models/.+%.mdl$") or !util.IsValidModel(path)) then
+			return
+		end
+
+		self:ApplyPickedElement({kind = "spawned", preset = "custom", model = path, skin = 0, aim = true})
+	end
+
+	modelButton.DoClick = UseModel
+	modelEntry.OnEnter = UseModel
+
 	-- compartir el elemento de otra interacción (varias opciones en el mismo objeto)
 	local linkOptions = {{0, L("scNone")}}
 
@@ -849,7 +902,6 @@ function PANEL:BuildElement()
 	self:ComboField(parent, L("scKindLink"), linkOptions, element.kind == "link" and element.id or 0, function(id)
 		if (id and id > 0) then
 			self.current.element = {kind = "link", id = id}
-			self.replace = false
 		elseif (self.current.element.kind == "link") then
 			self.current.element = {kind = "none"}
 		end
@@ -895,7 +947,7 @@ function PANEL:BuildElement()
 		element.effect = id
 	end)
 
-	local hint = Label(parent, self.replace and L("scElementReplace") or L("scElementMove"), "ixSmallFont",
+	local hint = Label(parent, element.aim and L("scElementAim") or L("scElementMove"), "ixSmallFont",
 		Color(180, 180, 180))
 	hint:Dock(TOP)
 	hint:SetWrap(true)

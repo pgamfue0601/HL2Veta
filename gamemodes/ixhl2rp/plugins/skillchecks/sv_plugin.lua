@@ -162,6 +162,10 @@ function PLUGIN:SpawnElement(interaction)
 	entity:SetupElement(self:GetElementModel(element), element.effect, id)
 	entity.ixSkillCheckID = id
 
+	if ((element.skin or 0) > 0 and element.skin < entity:SkinCount()) then
+		entity:SetSkin(element.skin)
+	end
+
 	-- Recién colocado con "Colocar donde apunto": se apoya en la superficie apuntada.
 	if (element.snap) then
 		local normal = ix.skillcheck.TableToVector(element.snap)
@@ -685,6 +689,34 @@ local function Trim(value, maxLength)
 	return string.sub(isstring(value) and string.Trim(value) or "", 1, maxLength)
 end
 
+--- Dónde colocar un elemento según hacia dónde mira el administrador. Devuelve pos, ángulos y la normal de la
+-- superficie (para apoyarlo en ella al crearlo), o nada si no apunta a ninguna superficie.
+local function GetAimPlacement(client)
+	local start = client:GetShootPos()
+	local trace = util.TraceLine({
+		start = start,
+		endpos = start + client:GetAimVector() * PICK_DISTANCE,
+		filter = client
+	})
+
+	if (!trace.Hit or trace.HitSky) then
+		return
+	end
+
+	local normal = trace.HitNormal
+	local angles
+
+	if (math.abs(normal.z) > 0.7) then
+		-- suelo (o techo): de frente al administrador
+		angles = Angle(0, client:EyeAngles().y + 180, 0)
+	else
+		-- pared: el frente del modelo (+X) hacia fuera
+		angles = normal:Angle()
+	end
+
+	return trace.HitPos, angles, normal.z >= -0.7 and normal or nil
+end
+
 local function MapEntityLabel(entity)
 	local name = entity:GetName()
 	local label = entity:GetClass()
@@ -765,12 +797,29 @@ function PLUGIN:SanitizeInteraction(client, input, existing)
 		local effect = ix.skillcheck.effects[element.effect] and element.effect or
 			(ix.skillcheck.presets[preset].effect or "none")
 
-		data.element = {kind = "spawned", preset = preset, model = model, effect = effect}
+		data.element = {
+			kind = "spawned",
+			preset = preset,
+			model = model,
+			effect = effect,
+			skin = math.Clamp(math.floor(tonumber(element.skin) or 0), 0, 31)
+		}
 
-		-- La posición solo se toma del editor al colocar; si no, se conserva (puede haberse movido con la pistola física).
+		-- La posición solo cambia al colocarlo; si no, se conserva (puede haberse movido con la pistola física).
 		local old = existing and existing.element
 
-		if (element.place or !old or old.kind != "spawned") then
+		if (element.aim) then
+			-- "Usar lo que apunto" con un objeto, o "Duplicar": aparece donde mira el administrador al guardar.
+			local pos, angles, normal = GetAimPlacement(client)
+
+			if (!pos) then
+				return nil, "scErrorAim"
+			end
+
+			data.element.pos = ix.skillcheck.VectorToTable(pos)
+			data.element.ang = ix.skillcheck.AngleToTable(angles)
+			data.element.snap = normal and ix.skillcheck.VectorToTable(normal) or nil
+		elseif (element.place or !old or old.kind != "spawned") then
 			local pos = ix.skillcheck.TableToVector(element.pos)
 
 			if (!util.IsInWorld(pos)) then
@@ -810,7 +859,6 @@ net.Receive("ixSkillCheckSave", function(length, client)
 	end
 
 	local id = net.ReadUInt(32)
-	local bReplace = net.ReadBool()
 	local input = ix.skillcheck.ReadTable()
 	local existing = id > 0 and state.interactions[id] or nil
 
@@ -839,16 +887,6 @@ net.Receive("ixSkillCheckSave", function(length, client)
 	state.interactions[id] = data
 
 	PLUGIN:SpawnElement(data)
-
-	-- Sustituir la entidad apuntada (un objeto no del mapa) por el elemento nuevo.
-	local replace = client.ixSkillCheckReplace
-
-	if (bReplace and IsValid(replace) and data.element.kind == "spawned" and replace:MapCreationID() == -1
-		and replace:GetClass():find("^prop_") and !replace:IsPlayer()) then
-		replace:Remove()
-	end
-
-	client.ixSkillCheckReplace = nil
 
 	PLUGIN:SaveData()
 	PLUGIN:Rebuild()
@@ -913,26 +951,14 @@ net.Receive("ixSkillCheckPick", function(length, client)
 	local result
 
 	if (mode == "place") then
-		if (trace.Hit and !trace.HitSky) then
-			local normal = trace.HitNormal
-			local angles
+		local pos, angles, normal = GetAimPlacement(client)
 
-			if (normal.z > 0.7) then
-				-- suelo: de frente al administrador
-				angles = Angle(0, client:EyeAngles().y + 180, 0)
-			elseif (normal.z < -0.7) then
-				-- techo: se deja como está
-				angles = Angle(0, client:EyeAngles().y + 180, 0)
-			else
-				-- pared: el frente del modelo (+X) hacia fuera
-				angles = normal:Angle()
-			end
-
+		if (pos) then
 			result = {
 				kind = "spawned",
-				pos = ix.skillcheck.VectorToTable(trace.HitPos),
+				pos = ix.skillcheck.VectorToTable(pos),
 				ang = ix.skillcheck.AngleToTable(angles),
-				snap = normal.z >= -0.7 and ix.skillcheck.VectorToTable(normal) or nil
+				snap = normal and ix.skillcheck.VectorToTable(normal) or nil
 			}
 		end
 	elseif (IsValid(entity) and !entity:IsPlayer()) then
@@ -944,31 +970,38 @@ net.Receive("ixSkillCheckPick", function(length, client)
 			elseif (entity:MapCreationID() > 0) then
 				result = {kind = "map", mapID = entity:MapCreationID(), label = MapEntityLabel(entity)}
 			end
-		else
-			if (interactionID) then
-				result = {kind = "link", id = interactionID}
-			elseif (entity:MapCreationID() > 0) then
-				result = {
-					kind = "map",
-					mapID = entity:MapCreationID(),
-					class = entity:GetClass(),
-					model = entity:GetModel() or "",
-					label = MapEntityLabel(entity)
-				}
-			elseif (entity:GetClass():find("^prop_") and util.IsValidModel(entity:GetModel() or "")) then
-				client.ixSkillCheckReplace = entity
+		elseif (interactionID and state.interactions[interactionID]) then
+			-- otro elemento del editor: se copia su modelo (para compartirlo está el desplegable del editor)
+			local other = state.interactions[interactionID].element
 
-				result = {
-					kind = "spawned",
-					preset = "custom",
-					model = entity:GetModel(),
-					pos = ix.skillcheck.VectorToTable(entity:GetPos()),
-					ang = ix.skillcheck.AngleToTable(entity:GetAngles()),
-					replace = true
-				}
-			end
+			result = {
+				kind = "spawned",
+				preset = other.preset,
+				model = other.model,
+				effect = other.effect,
+				skin = entity:GetSkin(),
+				aim = true
+			}
+		elseif (entity:GetClass():find("^prop_") and !entity:IsDoor() and util.IsValidModel(entity:GetModel() or "")) then
+			-- cualquier objeto (del mapa o no, salvo puertas): solo se toma su modelo; el original se queda donde está
+			result = {
+				kind = "spawned",
+				preset = "custom",
+				model = entity:GetModel(),
+				skin = entity:GetSkin(),
+				aim = true
+			}
+		elseif (entity:MapCreationID() > 0) then
+			-- puertas, botones y demás entidades del mapa: la interacción va unida a esa entidad
+			result = {
+				kind = "map",
+				mapID = entity:MapCreationID(),
+				class = entity:GetClass(),
+				model = entity:GetModel() or "",
+				label = MapEntityLabel(entity)
+			}
 		end
-	elseif (mode == "element" and IsValid(entity) == false and trace.HitWorld) then
+	elseif (mode == "element" and trace.HitWorld) then
 		-- La geometría del mapa no es una entidad: se propone un punto en la superficie.
 		result = {
 			kind = "spawned",
