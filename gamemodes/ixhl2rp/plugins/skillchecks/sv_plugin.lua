@@ -9,27 +9,46 @@ util.AddNetworkString("ixSkillCheckEditorClose")
 util.AddNetworkString("ixSkillCheckSave")
 util.AddNetworkString("ixSkillCheckSaved")
 util.AddNetworkString("ixSkillCheckDelete")
+util.AddNetworkString("ixSkillCheckElements")
 util.AddNetworkString("ixSkillCheckPick")
 util.AddNetworkString("ixSkillCheckPicked")
 util.AddNetworkString("ixSkillCheckTeleport")
 
 local MAX_INTERACTIONS = 512
+local MAX_INSTANCES = 64
+local MAX_MAP_ENTITIES = 32
 local PICK_DISTANCE = 4096
 
+--[[
+	Datos de una interacción (se guardan por mapa):
+	{
+		id, name, description, enabled, skill, difficulty, duration, cooldown, cooldownPerPlayer,
+		requiredItem, actionText, blockUse,
+		appearance = {preset, model, effect, skin},  -- aspecto de sus copias ("point" = punto invisible)
+		instances = {{uid, pos, ang}, ...},          -- copias colocadas en el mapa
+		nextInstance,
+		mapEntities = {{mapID, class, model, label}, ...}, -- entidades del mapa en las que también está
+		link,                                        -- también en todos los elementos de otra interacción (0 = no)
+		results = {success = {...}, failure = {...}, fumble = {...}}
+	}
+	Cada elemento (copia o entidad del mapa) funciona por separado: lo usa una persona a la vez y tiene su propio
+	tiempo de espera (salvo que el tiempo de espera sea por personaje).
+]]
+
 -- El estado vive en ix.skillcheck para sobrevivir a la recarga en caliente de Lua.
-ix.skillcheck.state = ix.skillcheck.state or {
-	nextID = 1,
-	interactions = {}, -- [id] = datos guardados
-	elements = {},     -- [id] = entidad ix_interaction creada para esa interacción
-	bound = {},        -- [id] = entidad a la que está unida (mapa, propia o enlazada)
-	blockUse = {},     -- [entidad] = true si alguna interacción bloquea su uso normal
-	cooldowns = {},    -- [id] = {global = tiempo, chars = {[charID] = tiempo}}
-	active = {},       -- [jugador] = acción en curso
-	busy = {},         -- [id] = jugador que la está haciendo
-	editors = {}       -- [jugador] = true con el editor abierto
-}
+ix.skillcheck.state = ix.skillcheck.state or {}
 
 local state = ix.skillcheck.state
+state.nextID = state.nextID or 1
+state.interactions = state.interactions or {} -- [id] = datos guardados
+state.entities = state.entities or {}         -- [id] = {[uid] = entidad ix_interaction de cada copia}
+state.bound = state.bound or {}               -- [id] = {entidad, ...} donde está disponible
+state.boundSet = state.boundSet or {}         -- [id] = {[entidad] = true}
+state.blockUse = state.blockUse or {}         -- [entidad] = true si alguna interacción bloquea su uso normal
+state.cooldowns = state.cooldowns or {}       -- [id] = {entities = {[entidad] = fin}, chars = {[charID] = fin}}
+state.active = state.active or {}             -- [jugador] = acción en curso
+state.busy = state.busy or {}                 -- [entidad] = jugador que la está usando
+state.editors = state.editors or {}           -- [jugador] = true con el editor abierto
 
 --[[ Utilidades para las acciones ]]
 
@@ -43,14 +62,27 @@ function ix.skillcheck.GetOrigin(context)
 	return vector_origin
 end
 
-function ix.skillcheck.ResolveTarget(ref, context)
+--- Entidades a las que apunta un parámetro "objetivo" (puede ser más de una si es otra interacción con copias).
+function ix.skillcheck.ResolveTargets(ref, context)
+	local result = {}
+
 	if (!istable(ref) or ref.kind == "element") then
-		return context.entity
+		result[1] = context.entity
 	elseif (ref.kind == "map") then
-		return ents.GetMapCreatedEntity(ref.mapID)
+		result[1] = ents.GetMapCreatedEntity(ref.mapID)
 	elseif (ref.kind == "interaction") then
-		return state.bound[ref.id]
+		for _, entity in ipairs(state.bound[ref.id] or {}) do
+			result[#result + 1] = entity
+		end
 	end
+
+	for i = #result, 1, -1 do
+		if (!IsValid(result[i]) or result[i]:IsPlayer()) then
+			table.remove(result, i)
+		end
+	end
+
+	return result
 end
 
 function ix.skillcheck.SetEnabled(id, mode)
@@ -69,8 +101,8 @@ function ix.skillcheck.SetEnabled(id, mode)
 	end
 
 	-- quien la estuviera haciendo la deja
-	if (!interaction.enabled and IsValid(state.busy[id])) then
-		PLUGIN:CancelAction(state.busy[id], true)
+	if (!interaction.enabled) then
+		PLUGIN:CancelInteractionUsers(id)
 	end
 
 	PLUGIN:Rebuild()
@@ -89,6 +121,77 @@ function PLUGIN:SaveData()
 	self:SetData({nextID = state.nextID, list = list})
 end
 
+-- Completa los campos que falten y convierte el formato antiguo (un único "element") al actual.
+local function Normalize(interaction, id)
+	interaction.id = id
+	interaction.name = isstring(interaction.name) and interaction.name or ("#" .. id)
+	interaction.description = isstring(interaction.description) and interaction.description or ""
+	interaction.requiredItem = isstring(interaction.requiredItem) and interaction.requiredItem or ""
+	interaction.actionText = isstring(interaction.actionText) and interaction.actionText or ""
+	interaction.skill = isstring(interaction.skill) and interaction.skill or ""
+	interaction.enabled = interaction.enabled != false
+	interaction.difficulty = tonumber(interaction.difficulty) or 50
+	interaction.duration = tonumber(interaction.duration) or 0
+	interaction.cooldown = tonumber(interaction.cooldown) or 0
+
+	local element = interaction.element
+
+	if (istable(element)) then
+		if (element.kind == "spawned") then
+			interaction.appearance = {preset = element.preset, model = element.model, effect = element.effect,
+				skin = element.skin}
+
+			if (element.pos) then
+				interaction.instances = {{uid = 1, pos = element.pos, ang = element.ang}}
+			end
+		elseif (element.kind == "map") then
+			interaction.mapEntities = {{mapID = element.mapID, class = element.class, model = element.model,
+				label = element.label}}
+		elseif (element.kind == "link") then
+			interaction.link = element.id
+		end
+
+		interaction.element = nil
+	end
+
+	local appearance = istable(interaction.appearance) and interaction.appearance or {}
+	appearance.preset = ix.skillcheck.presets[appearance.preset] and appearance.preset or "point"
+	appearance.model = isstring(appearance.model) and appearance.model or ""
+	appearance.effect = ix.skillcheck.effects[appearance.effect] and appearance.effect or "none"
+	appearance.skin = math.floor(tonumber(appearance.skin) or 0)
+	interaction.appearance = appearance
+
+	local instances = {}
+	local nextInstance = math.floor(tonumber(interaction.nextInstance) or 1)
+
+	for _, instance in ipairs(istable(interaction.instances) and interaction.instances or {}) do
+		if (istable(instance) and istable(instance.pos)) then
+			instance.uid = math.floor(tonumber(instance.uid) or nextInstance)
+			nextInstance = math.max(nextInstance, instance.uid + 1)
+			instances[#instances + 1] = instance
+		end
+	end
+
+	interaction.instances = instances
+	interaction.nextInstance = nextInstance
+
+	local mapEntities = {}
+
+	for _, entry in ipairs(istable(interaction.mapEntities) and interaction.mapEntities or {}) do
+		if (istable(entry) and tonumber(entry.mapID)) then
+			mapEntities[#mapEntities + 1] = entry
+		end
+	end
+
+	interaction.mapEntities = mapEntities
+	interaction.link = math.floor(tonumber(interaction.link) or 0)
+	interaction.results = istable(interaction.results) and interaction.results or {}
+
+	for _, key in ipairs(ix.skillcheck.RESULT_KEYS) do
+		interaction.results[key] = ix.skillcheck.SanitizeActions(interaction.results[key])
+	end
+end
+
 function PLUGIN:LoadData()
 	local data = self:GetData() or {}
 
@@ -98,23 +201,8 @@ function PLUGIN:LoadData()
 	for _, interaction in ipairs(istable(data.list) and data.list or {}) do
 		local id = istable(interaction) and tonumber(interaction.id)
 
-		if (id and istable(interaction)) then
-			-- por si el archivo se editó a mano: campos mínimos para no romper nada al usarla
-			interaction.id = id
-			interaction.name = isstring(interaction.name) and interaction.name or ("#" .. id)
-			interaction.description = isstring(interaction.description) and interaction.description or ""
-			interaction.requiredItem = isstring(interaction.requiredItem) and interaction.requiredItem or ""
-			interaction.actionText = isstring(interaction.actionText) and interaction.actionText or ""
-			interaction.difficulty = tonumber(interaction.difficulty) or 50
-			interaction.duration = tonumber(interaction.duration) or 0
-			interaction.cooldown = tonumber(interaction.cooldown) or 0
-			interaction.element = istable(interaction.element) and interaction.element or {kind = "none"}
-			interaction.results = istable(interaction.results) and interaction.results or {}
-
-			for _, key in ipairs(ix.skillcheck.RESULT_KEYS) do
-				interaction.results[key] = ix.skillcheck.SanitizeActions(interaction.results[key])
-			end
-
+		if (id) then
+			Normalize(interaction, id)
 			state.interactions[id] = interaction
 			state.nextID = math.max(state.nextID, id + 1)
 		end
@@ -123,100 +211,161 @@ function PLUGIN:LoadData()
 	self:SpawnAll()
 end
 
---[[ Elementos ]]
+--[[ Copias ]]
 
-function PLUGIN:GetElementModel(element)
-	local preset = ix.skillcheck.presets[element.preset]
+local function GetAppearanceModel(appearance)
+	local preset = ix.skillcheck.presets[appearance.preset]
 
 	if (preset and !preset.custom) then
 		return preset.model or ""
 	end
 
-	return element.model or ""
+	return appearance.model or ""
 end
 
-function PLUGIN:SpawnElement(interaction)
-	local id = interaction.id
-	local element = interaction.element
-
-	if (IsValid(state.elements[id])) then
-		state.elements[id].ixSkillCheckRemoving = true
-		state.elements[id]:Remove()
+local function FindInstance(interaction, uid)
+	for index, instance in ipairs(interaction.instances) do
+		if (instance.uid == uid) then
+			return instance, index
+		end
 	end
+end
 
-	state.elements[id] = nil
-
-	if (!element or element.kind != "spawned") then
-		return
-	end
-
+--- Crea la entidad de una copia. snapNormal: recién colocada, se apoya en la superficie apuntada.
+function PLUGIN:SpawnInstance(interaction, instance, snapNormal)
 	local entity = ents.Create("ix_interaction")
 
 	if (!IsValid(entity)) then
 		return
 	end
 
-	entity:SetPos(ix.skillcheck.TableToVector(element.pos))
-	entity:SetAngles(ix.skillcheck.TableToAngle(element.ang))
+	local appearance = interaction.appearance
+
+	entity:SetPos(ix.skillcheck.TableToVector(instance.pos))
+	entity:SetAngles(ix.skillcheck.TableToAngle(instance.ang))
 	entity:Spawn()
-	entity:SetupElement(self:GetElementModel(element), element.effect, id)
-	entity.ixSkillCheckID = id
+	entity:SetupElement(GetAppearanceModel(appearance), appearance.effect, interaction.id)
+	entity.ixSkillCheckID = interaction.id
+	entity.ixSkillCheckUID = instance.uid
 
-	if ((element.skin or 0) > 0 and element.skin < entity:SkinCount()) then
-		entity:SetSkin(element.skin)
+	if (appearance.skin > 0 and appearance.skin < entity:SkinCount()) then
+		entity:SetSkin(appearance.skin)
 	end
 
-	-- Recién colocado con "Colocar donde apunto": se apoya en la superficie apuntada.
-	if (element.snap) then
-		local normal = ix.skillcheck.TableToVector(element.snap)
-		local offset = math.abs(normal.z) > 0.7 and -entity:OBBMins().z or -entity:OBBMins().x
+	if (snapNormal) then
+		local offset = math.abs(snapNormal.z) > 0.7 and -entity:OBBMins().z or -entity:OBBMins().x
 
-		entity:SetPos(entity:GetPos() + normal * offset)
-		element.pos = ix.skillcheck.VectorToTable(entity:GetPos())
-		element.snap = nil
+		entity:SetPos(entity:GetPos() + snapNormal * offset)
+		instance.pos = ix.skillcheck.VectorToTable(entity:GetPos())
 	end
 
-	state.elements[id] = entity
+	state.entities[interaction.id] = state.entities[interaction.id] or {}
+	state.entities[interaction.id][instance.uid] = entity
+
+	return entity
+end
+
+local function RemoveEntity(entity)
+	if (IsValid(entity)) then
+		entity.ixSkillCheckRemoving = true
+		entity:Remove()
+	end
+end
+
+function PLUGIN:RemoveInstances(id)
+	for _, entity in pairs(state.entities[id] or {}) do
+		RemoveEntity(entity)
+	end
+
+	state.entities[id] = nil
+end
+
+function PLUGIN:RespawnInteraction(interaction)
+	self:RemoveInstances(interaction.id)
+
+	for _, instance in ipairs(interaction.instances) do
+		self:SpawnInstance(interaction, instance)
+	end
 end
 
 function PLUGIN:SpawnAll()
+	-- se borra cualquier elemento que hubiera (también los que hayan quedado de una recarga) y se crean de nuevo
+	for _, entity in ipairs(ents.FindByClass("ix_interaction")) do
+		RemoveEntity(entity)
+	end
+
+	state.entities = {}
+
 	for _, interaction in pairs(state.interactions) do
-		self:SpawnElement(interaction)
+		for _, instance in ipairs(interaction.instances) do
+			self:SpawnInstance(interaction, instance)
+		end
 	end
 
 	self:Rebuild()
 end
 
-function PLUGIN:ResolveElement(interaction, depth)
-	local element = interaction and interaction.element
+-- Copias y entidades del mapa propias de una interacción (sin contar el enlace).
+function PLUGIN:GetOwnEntities(interaction)
+	local list = {}
 
-	if (!element) then
-		return
+	for _, instance in ipairs(interaction.instances) do
+		local entity = state.entities[interaction.id] and state.entities[interaction.id][instance.uid]
+
+		if (IsValid(entity)) then
+			list[#list + 1] = entity
+		end
 	end
 
-	if (element.kind == "map") then
-		local entity = ents.GetMapCreatedEntity(element.mapID)
-		return IsValid(entity) and entity or nil
-	elseif (element.kind == "spawned") then
-		local entity = state.elements[interaction.id]
-		return IsValid(entity) and entity or nil
-	elseif (element.kind == "link" and (depth or 0) < 1) then
-		return self:ResolveElement(state.interactions[element.id], (depth or 0) + 1)
+	for _, entry in ipairs(interaction.mapEntities) do
+		local entity = ents.GetMapCreatedEntity(entry.mapID)
+
+		if (IsValid(entity)) then
+			list[#list + 1] = entity
+		end
 	end
+
+	return list
 end
 
--- Recalcula a qué entidad va unida cada interacción y lo envía a los jugadores.
+-- Recalcula dónde está cada interacción y lo envía a los jugadores.
 function PLUGIN:Rebuild()
+	local own = {}
+
+	for id, interaction in pairs(state.interactions) do
+		own[id] = self:GetOwnEntities(interaction)
+	end
+
 	state.bound = {}
+	state.boundSet = {}
 	state.blockUse = {}
 
 	for id, interaction in pairs(state.interactions) do
-		local entity = self:ResolveElement(interaction)
+		local list = {}
+		local set = {}
 
-		if (entity) then
-			state.bound[id] = entity
+		local function Add(entity)
+			if (!set[entity]) then
+				set[entity] = true
+				list[#list + 1] = entity
+			end
+		end
 
-			if (interaction.enabled and interaction.blockUse) then
+		for _, entity in ipairs(own[id]) do
+			Add(entity)
+		end
+
+		if (interaction.link > 0 and interaction.link != id and own[interaction.link]) then
+			for _, entity in ipairs(own[interaction.link]) do
+				Add(entity)
+			end
+		end
+
+		state.bound[id] = list
+		state.boundSet[id] = set
+
+		if (interaction.enabled and interaction.blockUse) then
+			for _, entity in ipairs(list) do
 				state.blockUse[entity] = true
 			end
 		end
@@ -231,9 +380,15 @@ function PLUGIN:GetPublicData()
 	local showDifficulty = ix.config.Get("skillCheckShowDifficulty", true)
 
 	for id, interaction in SortedPairs(state.interactions) do
-		local entity = state.bound[id]
+		local indices = {}
 
-		if (interaction.enabled and IsValid(entity)) then
+		for _, entity in ipairs(state.bound[id] or {}) do
+			if (IsValid(entity)) then
+				indices[#indices + 1] = entity:EntIndex()
+			end
+		end
+
+		if (interaction.enabled and #indices > 0) then
 			list[#list + 1] = {
 				id = id,
 				name = interaction.name,
@@ -242,7 +397,7 @@ function PLUGIN:GetPublicData()
 				difficulty = showDifficulty and interaction.difficulty or nil,
 				duration = interaction.duration,
 				requiredItem = interaction.requiredItem != "" and interaction.requiredItem or nil,
-				entity = entity:EntIndex()
+				entities = indices
 			}
 		end
 	end
@@ -278,8 +433,31 @@ function PLUGIN:EntityRemoved(entity)
 		return
 	end
 
-	for _, bound in pairs(state.bound) do
-		if (bound == entity) then
+	local id, uid = entity.ixSkillCheckID, entity.ixSkillCheckUID
+
+	if (id and uid) then
+		if (state.entities[id] and state.entities[id][uid] == entity) then
+			state.entities[id][uid] = nil
+		end
+
+		-- borrada por un administrador con la herramienta de borrar: la copia deja de existir
+		local interaction = state.interactions[id]
+
+		if (entity.ixSkillCheckDeleteOnRemove and interaction) then
+			local _, index = FindInstance(interaction, uid)
+
+			if (index) then
+				table.remove(interaction.instances, index)
+				self:SaveData()
+			end
+		end
+
+		self:QueueRebuild()
+		return
+	end
+
+	for _, set in pairs(state.boundSet) do
+		if (set[entity]) then
 			self:QueueRebuild()
 			return
 		end
@@ -292,13 +470,17 @@ function PLUGIN:PostCleanupMap()
 end
 
 function PLUGIN:OnReloaded()
-	-- recarga en caliente: los elementos siguen ahí, solo hay que volver a enviar los datos
+	-- recarga en caliente: se normalizan los datos en memoria (por si cambió el formato) y se recrean las copias
 	if (next(state.interactions)) then
-		self:Rebuild()
+		for id, interaction in pairs(state.interactions) do
+			Normalize(interaction, id)
+		end
+
+		self:SpawnAll()
 	end
 end
 
---[[ Uso normal y pistola física ]]
+--[[ Uso normal, pistola física y herramientas ]]
 
 function PLUGIN:PlayerUse(client, entity)
 	if (state.blockUse[entity]) then
@@ -314,8 +496,9 @@ end
 
 function PLUGIN:PhysgunDrop(client, entity)
 	local interaction = entity.ixSkillCheckID and state.interactions[entity.ixSkillCheckID]
+	local instance = interaction and FindInstance(interaction, entity.ixSkillCheckUID)
 
-	if (!interaction or interaction.element.kind != "spawned") then
+	if (!instance) then
 		return
 	end
 
@@ -326,8 +509,8 @@ function PLUGIN:PhysgunDrop(client, entity)
 		physics:Sleep()
 	end
 
-	interaction.element.pos = ix.skillcheck.VectorToTable(entity:GetPos())
-	interaction.element.ang = ix.skillcheck.AngleToTable(entity:GetAngles())
+	instance.pos = ix.skillcheck.VectorToTable(entity:GetPos())
+	instance.ang = ix.skillcheck.AngleToTable(entity:GetAngles())
 
 	self:SaveData()
 	self:SyncEditors()
@@ -339,32 +522,52 @@ function PLUGIN:CanPlayerUnfreeze(client, entity)
 	end
 end
 
+function PLUGIN:CanTool(client, trace, tool)
+	local entity = trace.Entity
+
+	if (IsValid(entity) and entity:GetClass() == "ix_interaction") then
+		if (!ix.skillcheck.CanEdit(client)) then
+			return false
+		end
+
+		if (tool == "remover") then
+			entity.ixSkillCheckDeleteOnRemove = true
+		end
+	end
+end
+
 --[[ Pruebas ]]
 
-local function CooldownLeft(interaction, character)
+local function CooldownLeft(interaction, character, entity)
 	local data = state.cooldowns[interaction.id]
 
 	if (!data) then
 		return 0
 	end
 
-	local finish = interaction.cooldownPerPlayer and data.chars[character:GetID()] or data.global or 0
+	local finish
 
-	return math.max(finish - CurTime(), 0)
+	if (interaction.cooldownPerPlayer) then
+		finish = data.chars[character:GetID()]
+	else
+		finish = data.entities[entity]
+	end
+
+	return math.max((finish or 0) - CurTime(), 0)
 end
 
-local function SetCooldown(interaction, character)
+local function SetCooldown(interaction, character, entity)
 	if ((interaction.cooldown or 0) <= 0) then
 		return
 	end
 
-	local data = state.cooldowns[interaction.id] or {chars = {}}
+	local data = state.cooldowns[interaction.id] or {entities = {}, chars = {}}
 	local finish = CurTime() + interaction.cooldown
 
 	if (interaction.cooldownPerPlayer) then
 		data.chars[character:GetID()] = finish
 	else
-		data.global = finish
+		data.entities[entity] = finish
 	end
 
 	state.cooldowns[interaction.id] = data
@@ -414,7 +617,7 @@ function PLUGIN:TryInteraction(client, id, entity)
 		return client:NotifyLocalized("scDisabled")
 	end
 
-	if (!IsValid(entity) or state.bound[id] != entity) then
+	if (!IsValid(entity) or !state.boundSet[id] or !state.boundSet[id][entity]) then
 		return client:NotifyLocalized("scNotAvailable")
 	end
 
@@ -426,11 +629,11 @@ function PLUGIN:TryInteraction(client, id, entity)
 		return client:NotifyLocalized("scBusy")
 	end
 
-	if (IsValid(state.busy[id]) and state.busy[id] != client) then
+	if (IsValid(state.busy[entity]) and state.busy[entity] != client) then
 		return client:NotifyLocalized("scInUse")
 	end
 
-	local wait = CooldownLeft(interaction, character)
+	local wait = CooldownLeft(interaction, character, entity)
 
 	if (wait > 0) then
 		if (wait > 120) then
@@ -456,7 +659,7 @@ function PLUGIN:TryInteraction(client, id, entity)
 	-- La tirada la hace siempre el servidor.
 	local result = ix.skillcheck.Roll(character, interaction.skill, interaction.difficulty)
 
-	SetCooldown(interaction, character)
+	SetCooldown(interaction, character, entity)
 
 	ix.chat.Send(client, "skillcheck", interaction.name, false, nil, {
 		name = interaction.name,
@@ -513,7 +716,7 @@ function PLUGIN:StartAction(context, duration)
 
 	context.finish = CurTime() + duration
 	state.active[client] = context
-	state.busy[interaction.id] = client
+	state.busy[context.entity] = client
 
 	client:SetAction(text, duration)
 
@@ -559,11 +762,20 @@ function PLUGIN:CancelAction(client, bNotify)
 	hook.Run("PlayerSkillCheckCancelled", client, context.interaction)
 end
 
+--- Corta a todos los que estén haciendo una interacción (al desactivarla, editarla o borrarla).
+function PLUGIN:CancelInteractionUsers(id)
+	for client, context in pairs(state.active) do
+		if (context.interaction.id == id) then
+			self:CancelAction(client, true)
+		end
+	end
+end
+
 function PLUGIN:ClearAction(client, context)
 	state.active[client] = nil
 
-	if (state.busy[context.interaction.id] == client) then
-		state.busy[context.interaction.id] = nil
+	if (state.busy[context.entity] == client) then
+		state.busy[context.entity] = nil
 	end
 
 	if (IsValid(client)) then
@@ -643,9 +855,9 @@ local function CopyInteractions()
 	local list = {}
 
 	for id, interaction in SortedPairs(state.interactions) do
-		-- copia con un dato extra para el editor: si su elemento existe ahora mismo
+		-- copia con un dato extra para el editor: en cuántos sitios está disponible ahora mismo
 		local copy = table.Copy(interaction)
-		copy.bound = IsValid(state.bound[id])
+		copy.bound = #(state.bound[id] or {})
 
 		list[#list + 1] = copy
 	end
@@ -689,15 +901,20 @@ local function Trim(value, maxLength)
 	return string.sub(isstring(value) and string.Trim(value) or "", 1, maxLength)
 end
 
---- Dónde colocar un elemento según hacia dónde mira el administrador. Devuelve pos, ángulos y la normal de la
--- superficie (para apoyarlo en ella al crearlo), o nada si no apunta a ninguna superficie.
-local function GetAimPlacement(client)
+local function AimTrace(client)
 	local start = client:GetShootPos()
-	local trace = util.TraceLine({
+
+	return util.TraceLine({
 		start = start,
 		endpos = start + client:GetAimVector() * PICK_DISTANCE,
 		filter = client
 	})
+end
+
+--- Dónde colocar una copia según hacia dónde mira el administrador. Devuelve pos, ángulos y la normal de la
+-- superficie (para apoyarla en ella), o nada si no apunta a ninguna superficie.
+local function GetAimPlacement(client)
+	local trace = AimTrace(client)
 
 	if (!trace.Hit or trace.HitSky) then
 		return
@@ -728,8 +945,9 @@ local function MapEntityLabel(entity)
 	return label .. " #" .. entity:MapCreationID()
 end
 
---- Valida una interacción enviada por el editor. Devuelve los datos limpios o nil y la frase del error.
-function PLUGIN:SanitizeInteraction(client, input, existing)
+--- Valida lo que envía el formulario del editor. Las copias y entidades del mapa no vienen del formulario:
+-- se gestionan al momento con ixSkillCheckElements y se conservan.
+function PLUGIN:SanitizeInteraction(input, existing)
 	if (!istable(input)) then
 		return nil, "scInvalidData"
 	end
@@ -756,90 +974,39 @@ function PLUGIN:SanitizeInteraction(client, input, existing)
 		return nil, "scErrorSkill"
 	end
 
-	-- Elemento
-	local element = istable(input.element) and input.element or {}
+	-- Aspecto de las copias
+	local appearance = istable(input.appearance) and input.appearance or {}
+	local preset = ix.skillcheck.presets[appearance.preset] and appearance.preset or "point"
+	local model = ""
 
-	if (element.kind == "map") then
-		local entity = ents.GetMapCreatedEntity(math.floor(tonumber(element.mapID) or -1))
+	if (ix.skillcheck.presets[preset].custom) then
+		model = ix.skillcheck.SanitizeParam({type = "model", default = ""}, appearance.model)
 
-		if (!IsValid(entity)) then
-			return nil, "scErrorMapEntity"
+		if (model == "" or !util.IsValidModel(model)) then
+			return nil, "scErrorModel"
 		end
-
-		data.element = {
-			kind = "map",
-			mapID = entity:MapCreationID(),
-			class = entity:GetClass(),
-			model = entity:GetModel() or "",
-			label = MapEntityLabel(entity)
-		}
-	elseif (element.kind == "link") then
-		local id = math.floor(tonumber(element.id) or 0)
-		local linked = state.interactions[id]
-
-		if (!linked or linked.element.kind == "link" or (existing and existing.id == id)) then
-			return nil, "scErrorLink"
-		end
-
-		data.element = {kind = "link", id = id}
-	elseif (element.kind == "spawned") then
-		local preset = ix.skillcheck.presets[element.preset] and element.preset or "point"
-		local model = ""
-
-		if (ix.skillcheck.presets[preset].custom) then
-			model = ix.skillcheck.SanitizeParam({type = "model", default = ""}, element.model)
-
-			if (model == "" or !util.IsValidModel(model)) then
-				return nil, "scErrorModel"
-			end
-		end
-
-		local effect = ix.skillcheck.effects[element.effect] and element.effect or
-			(ix.skillcheck.presets[preset].effect or "none")
-
-		data.element = {
-			kind = "spawned",
-			preset = preset,
-			model = model,
-			effect = effect,
-			skin = math.Clamp(math.floor(tonumber(element.skin) or 0), 0, 31)
-		}
-
-		-- La posición solo cambia al colocarlo; si no, se conserva (puede haberse movido con la pistola física).
-		local old = existing and existing.element
-
-		if (element.aim) then
-			-- "Usar lo que apunto" con un objeto, o "Duplicar": aparece donde mira el administrador al guardar.
-			local pos, angles, normal = GetAimPlacement(client)
-
-			if (!pos) then
-				return nil, "scErrorAim"
-			end
-
-			data.element.pos = ix.skillcheck.VectorToTable(pos)
-			data.element.ang = ix.skillcheck.AngleToTable(angles)
-			data.element.snap = normal and ix.skillcheck.VectorToTable(normal) or nil
-		elseif (element.place or !old or old.kind != "spawned") then
-			local pos = ix.skillcheck.TableToVector(element.pos)
-
-			if (!util.IsInWorld(pos)) then
-				return nil, "scErrorElement"
-			end
-
-			data.element.pos = ix.skillcheck.VectorToTable(pos)
-			data.element.ang = ix.skillcheck.AngleToTable(ix.skillcheck.TableToAngle(element.ang))
-
-			if (istable(element.snap)) then
-				local normal = ix.skillcheck.TableToVector(element.snap):GetNormalized()
-				data.element.snap = ix.skillcheck.VectorToTable(normal)
-			end
-		else
-			data.element.pos = old.pos
-			data.element.ang = old.ang
-		end
-	else
-		return nil, "scErrorElement"
 	end
+
+	data.appearance = {
+		preset = preset,
+		model = model,
+		effect = ix.skillcheck.effects[appearance.effect] and appearance.effect or "none",
+		skin = math.Clamp(math.floor(tonumber(appearance.skin) or 0), 0, 31)
+	}
+
+	-- También en los elementos de otra interacción
+	local link = math.floor(tonumber(input.link) or 0)
+
+	if (link > 0 and (!state.interactions[link] or (existing and existing.id == link))) then
+		link = 0
+	end
+
+	data.link = link
+
+	-- Se conservan las copias y entidades del mapa que ya tuviera
+	data.instances = existing and existing.instances or {}
+	data.nextInstance = existing and existing.nextInstance or 1
+	data.mapEntities = existing and existing.mapEntities or {}
 
 	-- Resultados
 	local results = istable(input.results) and input.results or {}
@@ -870,7 +1037,7 @@ net.Receive("ixSkillCheckSave", function(length, client)
 		return client:NotifyLocalized("scInvalidData", L("scErrorLimit", client))
 	end
 
-	local data, problem = PLUGIN:SanitizeInteraction(client, input, existing)
+	local data, problem = PLUGIN:SanitizeInteraction(input, existing)
 
 	if (!data) then
 		return client:NotifyLocalized("scInvalidData", L(problem, client))
@@ -879,14 +1046,17 @@ net.Receive("ixSkillCheckSave", function(length, client)
 	if (!existing) then
 		id = state.nextID
 		state.nextID = state.nextID + 1
-	elseif (IsValid(state.busy[id])) then
-		PLUGIN:CancelAction(state.busy[id], true)
+	else
+		PLUGIN:CancelInteractionUsers(id)
 	end
 
 	data.id = id
 	state.interactions[id] = data
 
-	PLUGIN:SpawnElement(data)
+	-- las copias solo se recrean si ha cambiado su aspecto
+	if (existing and util.TableToJSON(existing.appearance) != util.TableToJSON(data.appearance)) then
+		PLUGIN:RespawnInteraction(data)
+	end
 
 	PLUGIN:SaveData()
 	PLUGIN:Rebuild()
@@ -911,14 +1081,11 @@ net.Receive("ixSkillCheckDelete", function(length, client)
 		return
 	end
 
-	if (IsValid(state.busy[id])) then
-		PLUGIN:CancelAction(state.busy[id], true)
-	end
+	PLUGIN:CancelInteractionUsers(id)
+	PLUGIN:RemoveInstances(id)
 
-	-- Las interacciones enlazadas a este elemento pasan a no tener elemento (se ven en el editor).
+	-- las interacciones enlazadas a esta se quedan solo con sus propios elementos
 	state.interactions[id] = nil
-	interaction.element = {kind = "none"}
-	PLUGIN:SpawnElement(interaction)
 	state.cooldowns[id] = nil
 
 	PLUGIN:SaveData()
@@ -932,7 +1099,102 @@ net.Receive("ixSkillCheckEditorClose", function(length, client)
 	state.editors[client] = nil
 end)
 
--- Herramienta de selección: lo que el administrador tiene delante.
+-- Copias y entidades del mapa: se aplican al momento, sin pasar por "Guardar".
+net.Receive("ixSkillCheckElements", function(length, client)
+	if (!ix.skillcheck.CanEdit(client)) then
+		return client:NotifyLocalized("scNoPermission")
+	end
+
+	if ((client.ixNextSkillCheckEdit or 0) > CurTime()) then
+		return
+	end
+
+	client.ixNextSkillCheckEdit = CurTime() + 0.15
+
+	local operation = net.ReadString()
+	local id = net.ReadUInt(32)
+	local interaction = state.interactions[id]
+
+	if (!interaction) then
+		return
+	end
+
+	if (operation == "place") then
+		if (#interaction.instances >= MAX_INSTANCES) then
+			return client:NotifyLocalized("scErrorInstanceLimit")
+		end
+
+		local pos, angles, normal = GetAimPlacement(client)
+
+		if (!pos) then
+			return client:NotifyLocalized("scPickNothing")
+		end
+
+		local instance = {
+			uid = interaction.nextInstance,
+			pos = ix.skillcheck.VectorToTable(pos),
+			ang = ix.skillcheck.AngleToTable(angles)
+		}
+
+		interaction.nextInstance = interaction.nextInstance + 1
+		interaction.instances[#interaction.instances + 1] = instance
+
+		PLUGIN:SpawnInstance(interaction, instance, normal)
+	elseif (operation == "remove") then
+		local uid = net.ReadUInt(32)
+		local _, index = FindInstance(interaction, uid)
+
+		if (!index) then
+			return
+		end
+
+		table.remove(interaction.instances, index)
+
+		if (state.entities[id]) then
+			RemoveEntity(state.entities[id][uid])
+			state.entities[id][uid] = nil
+		end
+	elseif (operation == "addmap") then
+		local entity = AimTrace(client).Entity
+
+		if (!IsValid(entity) or entity:IsPlayer() or entity.ixSkillCheckID or entity:MapCreationID() <= 0) then
+			return client:NotifyLocalized("scNotMapEntity")
+		end
+
+		if (#interaction.mapEntities >= MAX_MAP_ENTITIES) then
+			return client:NotifyLocalized("scErrorInstanceLimit")
+		end
+
+		for _, entry in ipairs(interaction.mapEntities) do
+			if (entry.mapID == entity:MapCreationID()) then
+				return client:NotifyLocalized("scAlreadyAdded")
+			end
+		end
+
+		interaction.mapEntities[#interaction.mapEntities + 1] = {
+			mapID = entity:MapCreationID(),
+			class = entity:GetClass(),
+			model = entity:GetModel() or "",
+			label = MapEntityLabel(entity)
+		}
+	elseif (operation == "removemap") then
+		local mapID = net.ReadUInt(32)
+
+		for index, entry in ipairs(interaction.mapEntities) do
+			if (entry.mapID == mapID) then
+				table.remove(interaction.mapEntities, index)
+				break
+			end
+		end
+	else
+		return
+	end
+
+	PLUGIN:SaveData()
+	PLUGIN:Rebuild()
+end)
+
+-- Herramienta de selección: copiar el aspecto de algo, o elegir el objetivo de una acción.
 net.Receive("ixSkillCheckPick", function(length, client)
 	if (!ix.skillcheck.CanEdit(client)) then
 		return
@@ -940,28 +1202,10 @@ net.Receive("ixSkillCheckPick", function(length, client)
 
 	local mode = net.ReadString()
 	local tag = net.ReadString()
-	local start = client:GetShootPos()
-	local trace = util.TraceLine({
-		start = start,
-		endpos = start + client:GetAimVector() * PICK_DISTANCE,
-		filter = client
-	})
-
-	local entity = trace.Entity
+	local entity = AimTrace(client).Entity
 	local result
 
-	if (mode == "place") then
-		local pos, angles, normal = GetAimPlacement(client)
-
-		if (pos) then
-			result = {
-				kind = "spawned",
-				pos = ix.skillcheck.VectorToTable(pos),
-				ang = ix.skillcheck.AngleToTable(angles),
-				snap = normal and ix.skillcheck.VectorToTable(normal) or nil
-			}
-		end
-	elseif (IsValid(entity) and !entity:IsPlayer()) then
+	if (IsValid(entity) and !entity:IsPlayer()) then
 		local interactionID = entity.ixSkillCheckID
 
 		if (mode == "target") then
@@ -970,45 +1214,14 @@ net.Receive("ixSkillCheckPick", function(length, client)
 			elseif (entity:MapCreationID() > 0) then
 				result = {kind = "map", mapID = entity:MapCreationID(), label = MapEntityLabel(entity)}
 			end
-		elseif (interactionID and state.interactions[interactionID]) then
-			-- otro elemento del editor: se copia su modelo (para compartirlo está el desplegable del editor)
-			local other = state.interactions[interactionID].element
-
-			result = {
-				kind = "spawned",
-				preset = other.preset,
-				model = other.model,
-				effect = other.effect,
-				skin = entity:GetSkin(),
-				aim = true
-			}
-		elseif (entity:GetClass():find("^prop_") and !entity:IsDoor() and util.IsValidModel(entity:GetModel() or "")) then
-			-- cualquier objeto (del mapa o no, salvo puertas): solo se toma su modelo; el original se queda donde está
-			result = {
-				kind = "spawned",
-				preset = "custom",
-				model = entity:GetModel(),
-				skin = entity:GetSkin(),
-				aim = true
-			}
-		elseif (entity:MapCreationID() > 0) then
-			-- puertas, botones y demás entidades del mapa: la interacción va unida a esa entidad
-			result = {
-				kind = "map",
-				mapID = entity:MapCreationID(),
-				class = entity:GetClass(),
-				model = entity:GetModel() or "",
-				label = MapEntityLabel(entity)
-			}
+		elseif (mode == "appearance") then
+			if (interactionID and state.interactions[interactionID]) then
+				result = table.Copy(state.interactions[interactionID].appearance)
+				result.skin = entity:GetSkin()
+			elseif (util.IsValidModel(entity:GetModel() or "")) then
+				result = {preset = "custom", model = string.lower(entity:GetModel()), skin = entity:GetSkin()}
+			end
 		end
-	elseif (mode == "element" and trace.HitWorld) then
-		-- La geometría del mapa no es una entidad: se propone un punto en la superficie.
-		result = {
-			kind = "spawned",
-			preset = "point",
-			pos = ix.skillcheck.VectorToTable(trace.HitPos + trace.HitNormal * 8),
-			ang = {0, 0, 0}
-		}
 	end
 
 	if (!result) then
@@ -1022,12 +1235,24 @@ net.Receive("ixSkillCheckPick", function(length, client)
 	net.Send(client)
 end)
 
+-- Ir a un elemento: "instance" (uid de la copia), "map" (id de mapa) o "any" (el primero disponible).
 net.Receive("ixSkillCheckTeleport", function(length, client)
 	if (!ix.skillcheck.CanEdit(client)) then
 		return
 	end
 
-	local entity = state.bound[net.ReadUInt(32)]
+	local id = net.ReadUInt(32)
+	local kind = net.ReadString()
+	local key = net.ReadUInt(32)
+	local entity
+
+	if (kind == "instance") then
+		entity = state.entities[id] and state.entities[id][key]
+	elseif (kind == "map") then
+		entity = ents.GetMapCreatedEntity(key)
+	else
+		entity = state.bound[id] and state.bound[id][1]
+	end
 
 	if (!IsValid(entity)) then
 		return client:NotifyLocalized("scPickNothing")

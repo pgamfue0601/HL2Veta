@@ -2,7 +2,7 @@
 local PLUGIN = PLUGIN
 
 -- Interacciones activas que el servidor ha enviado: {id, name, description, skill, difficulty?, duration,
--- requiredItem?, entity (índice)}
+-- requiredItem?, entities (índices)}
 ix.skillcheck.public = ix.skillcheck.public or {}
 ix.skillcheck.byEntity = ix.skillcheck.byEntity or {}
 
@@ -15,12 +15,15 @@ net.Receive("ixSkillCheckPublic", function()
 	ix.skillcheck.public = {}
 	ix.skillcheck.byEntity = {}
 
+	-- una interacción puede estar en varios elementos (copias, entidades del mapa...)
 	for _, entry in ipairs(list) do
 		ix.skillcheck.public[entry.id] = entry
 
-		local byEntity = ix.skillcheck.byEntity[entry.entity] or {}
-		byEntity[#byEntity + 1] = entry
-		ix.skillcheck.byEntity[entry.entity] = byEntity
+		for _, index in ipairs(entry.entities or {}) do
+			local byEntity = ix.skillcheck.byEntity[index] or {}
+			byEntity[#byEntity + 1] = entry
+			ix.skillcheck.byEntity[index] = byEntity
+		end
 	end
 
 	if (IsValid(ix.gui.skillCheckPrompt)) then

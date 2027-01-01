@@ -5,7 +5,8 @@
 	ix.skillcheck.SanitizeParam antes de guardarlo. Para añadir una acción nueva basta con registrarla aquí.
 
 	Tipos de parámetro: text, number, bool, choice, item, sound, model, target (entidad), interaction.
-	Run(context, params) solo existe en el servidor; context = {client, character, interaction, entity, result}.
+	Run(context, params) solo existe en el servidor; context = {client, character, interaction, entity, result}
+	(entity = el elemento concreto que se ha usado: una copia o una entidad del mapa).
 	La acción "wait" la gestiona directamente el ejecutor (retrasa las siguientes).
 ]]
 
@@ -175,10 +176,8 @@ ix.skillcheck.RegisterAction("remove_entity", {
 		{key = "target", type = "target", label = "scParamTarget"}
 	},
 	Run = SERVER and function(context, params)
-		local entity = ix.skillcheck.ResolveTarget(params.target, context)
-
-		-- Los elementos del plugin vuelven a aparecer al reiniciar o al guardar la interacción en el editor.
-		if (IsValid(entity) and !entity:IsPlayer()) then
+		-- Las copias del editor vuelven a aparecer al reiniciar; las entidades del mapa, al cambiar de mapa.
+		for _, entity in ipairs(ix.skillcheck.ResolveTargets(params.target, context)) do
 			entity:Remove()
 		end
 	end or nil
@@ -206,9 +205,7 @@ ix.skillcheck.RegisterAction("entity_input", {
 		{key = "input", type = "choice", label = "scParamInput", default = "Unlock", options = ix.skillcheck.ENTITY_INPUTS}
 	},
 	Run = SERVER and function(context, params)
-		local entity = ix.skillcheck.ResolveTarget(params.target, context)
-
-		if (IsValid(entity) and !entity:IsPlayer()) then
+		for _, entity in ipairs(ix.skillcheck.ResolveTargets(params.target, context)) do
 			entity:Fire(params.input)
 		end
 	end or nil
@@ -223,18 +220,14 @@ ix.skillcheck.RegisterAction("entity_skin", {
 		{key = "value", type = "number", label = "scParamBodygroupValue", default = 0, min = 0, max = 31}
 	},
 	Run = SERVER and function(context, params)
-		local entity = ix.skillcheck.ResolveTarget(params.target, context)
+		for _, entity in ipairs(ix.skillcheck.ResolveTargets(params.target, context)) do
+			if (params.skin < entity:SkinCount()) then
+				entity:SetSkin(params.skin)
+			end
 
-		if (!IsValid(entity) or entity:IsPlayer()) then
-			return
-		end
-
-		if (params.skin < entity:SkinCount()) then
-			entity:SetSkin(params.skin)
-		end
-
-		if (params.bodygroup >= 0 and params.bodygroup < entity:GetNumBodyGroups()) then
-			entity:SetBodygroup(params.bodygroup, params.value)
+			if (params.bodygroup >= 0 and params.bodygroup < entity:GetNumBodyGroups()) then
+				entity:SetBodygroup(params.bodygroup, params.value)
+			end
 		end
 	end or nil
 })

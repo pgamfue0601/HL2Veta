@@ -147,15 +147,13 @@ function PANEL:Init()
 			return
 		end
 
+		-- misma configuración, sin elementos en el mapa (para más copias de la misma, usa "Colocar copias")
 		local copy = table.Copy(self.current)
 		copy.id = 0
 		copy.name = string.sub(copy.name .. " (2)", 1, 64)
-
-		-- la copia tiene su propio elemento, que aparece donde mires al guardarla
-		if (copy.element.kind == "spawned") then
-			copy.element.place = nil
-			copy.element.aim = true
-		end
+		copy.instances = {}
+		copy.mapEntities = {}
+		copy.bound = 0
 
 		self:Edit(copy, true)
 	end
@@ -213,6 +211,8 @@ function PANEL:Init()
 		if (self.current and (self.current.id or 0) > 0) then
 			net.Start("ixSkillCheckTeleport")
 				net.WriteUInt(self.current.id, 32)
+				net.WriteString("any")
+				net.WriteUInt(0, 32)
 			net.SendToServer()
 		end
 	end
@@ -252,17 +252,63 @@ function PANEL:SetInteractions(list)
 
 	self:BuildList()
 
-	-- si no hay cambios pendientes, se recarga la que está abierta (p. ej. tras moverla con la pistola física)
-	if (self.current and !self.dirty and (self.current.id or 0) > 0) then
-		local fresh = self.interactions[self.current.id]
-
-		if (fresh) then
-			self:Edit(fresh)
-		else
-			self.current = nil
-			self:BuildForm()
-		end
+	if (!self.current or (self.current.id or 0) == 0) then
+		return
 	end
+
+	local fresh = self.interactions[self.current.id]
+
+	if (!fresh) then
+		self.current = nil
+		self.dirty = false
+		self:BuildForm()
+		return
+	end
+
+	-- Sin cambios pendientes y con datos distintos (p. ej. activada por una acción): se recarga el formulario.
+	-- Si solo han cambiado los elementos (copias colocadas o movidas), basta con rehacer esa lista y no se
+	-- pierde la posición del scroll.
+	if (!self.dirty and self:GetFormSignature(fresh) != self:GetFormSignature(self.current)) then
+		self:Edit(fresh)
+	else
+		self:BuildElements()
+	end
+end
+
+-- Texto estable de una tabla (claves ordenadas) para comparar datos.
+local function Serialize(value)
+	if (!istable(value)) then
+		return tostring(value)
+	end
+
+	local keys = {}
+
+	for key in pairs(value) do
+		keys[#keys + 1] = key
+	end
+
+	table.sort(keys, function(a, b)
+		return tostring(a) < tostring(b)
+	end)
+
+	local parts = {}
+
+	for _, key in ipairs(keys) do
+		parts[#parts + 1] = tostring(key) .. "=" .. Serialize(value[key])
+	end
+
+	return "{" .. table.concat(parts, ",") .. "}"
+end
+
+-- Los datos que edita el formulario (sin las copias ni las entidades del mapa, que se aplican al momento).
+function PANEL:GetFormSignature(interaction)
+	local copy = table.Copy(interaction)
+	copy.instances = nil
+	copy.mapEntities = nil
+	copy.nextInstance = nil
+	copy.bound = nil
+
+	return Serialize(copy)
 end
 
 function PANEL:NewInteraction()
@@ -281,7 +327,10 @@ function PANEL:NewInteraction()
 		requiredItem = "",
 		actionText = "",
 		blockUse = false,
-		element = {kind = "none"},
+		appearance = {preset = "point", model = "", effect = "none", skin = 0},
+		link = 0,
+		instances = {},
+		mapEntities = {},
 		results = {success = {}, failure = {}, fumble = {}}
 	}
 end
@@ -289,6 +338,8 @@ end
 function PANEL:Edit(interaction, bDirty)
 	self.current = interaction and table.Copy(interaction) or self:NewInteraction()
 	self.current.results = self.current.results or {}
+	self.current.appearance = self.current.appearance or {preset = "point", model = "", effect = "none", skin = 0}
+	self.current.link = self.current.link or 0
 
 	for _, key in ipairs(ix.skillcheck.RESULT_KEYS) do
 		self.current.results[key] = self.current.results[key] or {}
@@ -375,10 +426,11 @@ function PANEL:BuildList()
 			draw.SimpleText("#" .. id .. "  " .. interaction.name, "ixSmallFont", 8, height * 0.5, color,
 				TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
 
-			if (!interaction.bound) then
-				draw.SimpleText("!", "ixSmallBoldFont", width - 10, height * 0.5, Color(240, 90, 80),
-					TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
-			end
+			-- en cuántos sitios está (copias + entidades del mapa + enlazadas); "!" si en ninguno
+			local count = tonumber(interaction.bound) or 0
+
+			draw.SimpleText(count > 0 and tostring(count) or "!", "ixSmallBoldFont", width - 10, height * 0.5,
+				count > 0 and Color(200, 200, 200) or Color(240, 90, 80), TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
 
 			return true
 		end
@@ -683,12 +735,10 @@ end
 
 --[[ Selección apuntando ]]
 
-function PANEL:StartPick(mode, callback)
-	self.tagCounter = self.tagCounter + 1
-
-	local tag = tostring(self.tagCounter)
-
-	self.pickCallbacks[tag] = callback
+-- Oculta el editor mientras el administrador apunta. onPrimary se llama con cada clic izquierdo; si devuelve
+-- true, el modo sigue (para colocar varias copias seguidas). El clic derecho termina.
+function PANEL:StartAiming(hint, onPrimary)
+	self:StopPick()
 	self:SetVisible(false)
 
 	hook.Add("PlayerBindPress", "ixSkillCheckPick", function(client, bind, pressed)
@@ -700,8 +750,10 @@ function PANEL:StartPick(mode, callback)
 			self:StopPick()
 			return true
 		elseif (bind:find("+attack", 1, true)) then
-			ix.skillcheck.RequestPick(mode, tag)
-			self:StopPick()
+			if (!onPrimary()) then
+				self:StopPick()
+			end
+
 			return true
 		end
 	end)
@@ -713,11 +765,36 @@ function PANEL:StartPick(mode, callback)
 		surface.DrawRect(x - 10, y, 21, 1)
 		surface.DrawRect(x, y - 10, 1, 21)
 
-		local text = mode == "place" and L("scElementPlace") or (mode == "target" and L("scParamTarget") or L("scElementPick"))
-
-		draw.SimpleTextOutlined(text .. "  —  LMB / RMB: " .. L("scCancel"), "ixMediumFont", x, y + 40,
-			color_white, TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP, 1, color_black)
+		draw.SimpleTextOutlined(hint, "ixMediumFont", x, y + 40, color_white, TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP, 1,
+			color_black)
 	end)
+end
+
+--- Pide al servidor lo que hay delante ("appearance" o "target") y llama a callback con el resultado.
+function PANEL:StartPick(mode, callback)
+	self.tagCounter = self.tagCounter + 1
+
+	local tag = tostring(self.tagCounter)
+	self.pickCallbacks[tag] = callback
+
+	self:StartAiming(L(mode == "target" and "scPickingTarget" or "scPickingAppearance"), function()
+		ix.skillcheck.RequestPick(mode, tag)
+	end)
+end
+
+function PANEL:SendElements(operation, writer)
+	if (!self.current or (self.current.id or 0) == 0) then
+		return
+	end
+
+	net.Start("ixSkillCheckElements")
+		net.WriteString(operation)
+		net.WriteUInt(self.current.id, 32)
+
+		if (writer) then
+			writer()
+		end
+	net.SendToServer()
 end
 
 function PANEL:StopPick()
@@ -739,66 +816,20 @@ function PANEL:OnPicked(mode, tag, result)
 	end
 end
 
---[[ Elemento ]]
+--[[ Aspecto de las copias ]]
 
-function PANEL:ApplyPickedElement(result)
-	local element = self.current.element
-	local preset = element.kind == "spawned" and element.preset or "point"
-	local effect = element.kind == "spawned" and element.effect or "none"
-
-	if (result.kind == "map") then
-		self.current.element = {kind = "map", mapID = result.mapID, class = result.class, model = result.model,
-			label = result.label}
-	elseif (result.kind == "link") then
-		self.current.element = {kind = "link", id = result.id}
-	elseif (result.kind == "spawned") then
-		-- aim: se copia un objeto y el elemento aparece donde mires al guardar
-		-- place: "Colocar donde apunto", la posición ya viene elegida
-		self.current.element = {
-			kind = "spawned",
-			preset = result.preset or preset,
-			model = result.model or element.model or "",
-			effect = result.effect or effect,
-			skin = result.skin or element.skin or 0,
-			pos = result.pos,
-			ang = result.ang,
-			snap = result.snap,
-			place = result.aim != true,
-			aim = result.aim == true
-		}
-	end
-
-	self:SetDirty()
-	self:BuildElement()
+-- Admite rutas con comillas o barras invertidas, tal y como se copian de la consola o del menú Q.
+local function CleanModelPath(text)
+	text = string.lower(string.Trim(text or "")):gsub("\\", "/"):gsub("^[\"']+", ""):gsub("[\"']+$", "")
+	return string.Trim(text)
 end
 
-function PANEL:GetElementText(element)
-	if (element.kind == "map") then
-		return L("scKindMap") .. ": " .. (element.label or ("#" .. tostring(element.mapID)))
-	elseif (element.kind == "link") then
-		return L("scKindLink") .. ": " .. self:GetInteractionLabel(element.id)
-	elseif (element.kind == "spawned") then
-		local preset = ix.skillcheck.presets[element.preset]
-		local name = preset and L(preset.name) or tostring(element.preset)
-
-		if (preset and preset.custom) then
-			name = name .. " (" .. (element.model or "") .. ")"
-		end
-
-		if (element.aim) then
-			return L("scKindSpawned") .. ": " .. name .. "  " .. L("scElementAimPos")
-		end
-
-		local pos = ix.skillcheck.TableToVector(element.pos)
-
-		return L("scKindSpawned") .. ": " .. name .. string.format("  [%d, %d, %d]", pos.x, pos.y, pos.z)
-	end
-
-	return L("scElementNone")
+local function IsModelPath(path)
+	return path:find("^models/.+%.mdl$") != nil and util.IsValidModel(path)
 end
 
-function PANEL:BuildElement()
-	local parent = self.elementPanel
+function PANEL:BuildAppearance()
+	local parent = self.appearancePanel
 
 	if (!IsValid(parent)) then
 		return
@@ -806,149 +837,253 @@ function PANEL:BuildElement()
 
 	parent:Clear()
 
-	local element = self.current.element
-	local info = Label(parent, self:GetElementText(element), "ixSmallBoldFont",
-		element.kind == "none" and Color(240, 120, 100) or color_white)
-	info:Dock(TOP)
-	info:DockMargin(0, 0, 0, SPACING)
+	local appearance = self.current.appearance
 
-	local buttons = parent:Add("Panel")
-	buttons:Dock(TOP)
-	buttons:SetTall(ROW_CONTROL)
-	buttons:DockMargin(0, 0, 0, SPACING)
-
-	local pick = buttons:Add("DButton")
-	pick:Dock(LEFT)
-	pick:SetWide(200)
-	pick:SetText(L("scElementPick"))
-	pick.DoClick = function()
-		self:StartPick("element", function(result)
-			self:ApplyPickedElement(result)
-		end)
-	end
-
-	local place = buttons:Add("DButton")
-	place:Dock(LEFT)
-	place:DockMargin(6, 0, 0, 0)
-	place:SetWide(200)
-	place:SetText(L("scElementPlace"))
-	place.DoClick = function()
-		self:StartPick("place", function(result)
-			self:ApplyPickedElement(result)
-		end)
-	end
-
-	-- pegar directamente la ruta de un modelo: igual que apuntar a un objeto, aparece donde mires al guardar
-	local modelRow = self:Field(parent, L("scElementModelPath"))
-
-	local modelEntry = modelRow:Add("DTextEntry")
-	modelEntry:Dock(FILL)
-	modelEntry:SetPlaceholderText("models/props_c17/oildrum001.mdl")
-
-	local modelInfo = modelRow:Add("DLabel")
-	modelInfo:Dock(RIGHT)
-	modelInfo:SetWide(24)
-	modelInfo:SetFont("ixSmallBoldFont")
-	modelInfo:SetContentAlignment(5)
-	modelInfo:SetText("")
-
-	local modelButton = modelRow:Add("DButton")
-	modelButton:Dock(RIGHT)
-	modelButton:DockMargin(4, 0, 4, 0)
-	modelButton:SetWide(120)
-	modelButton:SetText(L("scElementUseModel"))
-	modelButton:SetEnabled(false)
-
-	local function CleanPath(text)
-		-- admite rutas con comillas o barras invertidas, tal y como se copian de la consola o del menú Q
-		text = string.lower(string.Trim(text or "")):gsub("\\", "/"):gsub("^[\"']+", ""):gsub("[\"']+$", "")
-		return string.Trim(text)
-	end
-
-	modelEntry:SetUpdateOnType(true)
-	modelEntry.OnValueChange = function(this, text)
-		local path = CleanPath(text)
-		local bValid = path:find("^models/.+%.mdl$") != nil and util.IsValidModel(path)
-
-		modelInfo:SetText(path == "" and "" or (bValid and "✓" or "✗"))
-		modelInfo:SetTextColor(bValid and Color(140, 220, 140) or Color(240, 100, 90))
-		modelButton:SetEnabled(bValid)
-	end
-
-	local function UseModel()
-		local path = CleanPath(modelEntry:GetValue())
-
-		if (!path:find("^models/.+%.mdl$") or !util.IsValidModel(path)) then
-			return
-		end
-
-		self:ApplyPickedElement({kind = "spawned", preset = "custom", model = path, skin = 0, aim = true})
-	end
-
-	modelButton.DoClick = UseModel
-	modelEntry.OnEnter = UseModel
-
-	-- compartir el elemento de otra interacción (varias opciones en el mismo objeto)
-	local linkOptions = {{0, L("scNone")}}
-
-	for _, id in ipairs(self.order) do
-		local other = self.interactions[id]
-
-		if (id != self.current.id and other.element and (other.element.kind == "map" or other.element.kind == "spawned")) then
-			linkOptions[#linkOptions + 1] = {id, self:GetInteractionLabel(id)}
-		end
-	end
-
-	self:ComboField(parent, L("scKindLink"), linkOptions, element.kind == "link" and element.id or 0, function(id)
-		if (id and id > 0) then
-			self.current.element = {kind = "link", id = id}
-		elseif (self.current.element.kind == "link") then
-			self.current.element = {kind = "none"}
-		end
-
-		self:BuildElement()
-	end)
-
-	if (element.kind != "spawned") then
-		return
-	end
-
+	-- predefinido
 	local presetOptions = {}
 
 	for _, id in ipairs(ix.skillcheck.presetOrder) do
 		presetOptions[#presetOptions + 1] = {id, L(ix.skillcheck.presets[id].name)}
 	end
 
-	self:ComboField(parent, L("scElementPreset"), presetOptions, element.preset, function(id)
-		element.preset = id
-
+	local presetCombo = self:ComboField(parent, L("scElementPreset"), presetOptions, appearance.preset, function(id)
 		local preset = ix.skillcheck.presets[id]
 
-		if (preset and preset.effect) then
-			element.effect = preset.effect
+		appearance.preset = id
+
+		if (preset and !preset.custom) then
+			appearance.model = ""
+			appearance.effect = preset.effect or appearance.effect
 		end
 
-		self:BuildElement()
+		self:BuildAppearance()
 	end)
 
-	if (ix.skillcheck.presets[element.preset] and ix.skillcheck.presets[element.preset].custom) then
-		self:ModelField(parent, L("scElementModel"), element.model, function(model)
-			element.model = model
+	-- modelo: se puede pegar la ruta o copiarla de lo que se apunte
+	local preset = ix.skillcheck.presets[appearance.preset]
+	local shownModel = preset and !preset.custom and (preset.model or "") or appearance.model or ""
+	local row = self:Field(parent, L("scElementModel"))
+
+	local copyButton = row:Add("DButton")
+	copyButton:Dock(RIGHT)
+	copyButton:DockMargin(4, 0, 0, 0)
+	copyButton:SetWide(170)
+	copyButton:SetText(L("scAppearanceCopy"))
+	copyButton.DoClick = function()
+		self:StartPick("appearance", function(result)
+			appearance.preset = ix.skillcheck.presets[result.preset] and result.preset or "custom"
+			appearance.model = result.model or ""
+			appearance.skin = tonumber(result.skin) or 0
+
+			if (result.effect and ix.skillcheck.effects[result.effect]) then
+				appearance.effect = result.effect
+			end
+
+			self:SetDirty()
+			self:BuildAppearance()
 		end)
 	end
 
+	local info = row:Add("DLabel")
+	info:Dock(RIGHT)
+	info:SetWide(24)
+	info:SetFont("ixSmallBoldFont")
+	info:SetContentAlignment(5)
+
+	local entry = row:Add("DTextEntry")
+	entry:Dock(FILL)
+	entry:SetPlaceholderText("models/props_c17/oildrum001.mdl")
+	entry:SetValue(shownModel)
+	entry:SetUpdateOnType(true)
+
+	local function UpdateInfo(path)
+		if (path == "") then
+			info:SetText("")
+		else
+			local bValid = IsModelPath(path)
+
+			info:SetText(bValid and "✓" or "✗")
+			info:SetTextColor(bValid and Color(140, 220, 140) or Color(240, 100, 90))
+		end
+	end
+
+	entry.OnValueChange = function(this, text)
+		local path = CleanModelPath(text)
+
+		UpdateInfo(path)
+
+		-- escribir una ruta la convierte en "Modelo personalizado" (sin rehacer el panel, para no perder el foco)
+		if (path == "") then
+			appearance.preset = "point"
+			appearance.model = ""
+			presetCombo:SetText(L(ix.skillcheck.presets.point.name))
+		else
+			appearance.preset = "custom"
+			appearance.model = path
+			presetCombo:SetText(L(ix.skillcheck.presets.custom.name))
+		end
+
+		self:SetDirty()
+	end
+
+	UpdateInfo(shownModel)
+
+	-- efecto y skin
 	local effectOptions = {}
 
 	for _, id in ipairs(ix.skillcheck.effectOrder) do
 		effectOptions[#effectOptions + 1] = {id, L(ix.skillcheck.effects[id].name)}
 	end
 
-	self:ComboField(parent, L("scElementEffect"), effectOptions, element.effect or "none", function(id)
-		element.effect = id
+	self:ComboField(parent, L("scElementEffect"), effectOptions, appearance.effect or "none", function(id)
+		appearance.effect = id
 	end)
 
-	local hint = Label(parent, element.aim and L("scElementAim") or L("scElementMove"), "ixSmallFont",
-		Color(180, 180, 180))
+	self:NumberField(parent, L("scElementSkin"), appearance.skin or 0, 0, 31, 0, function(value)
+		appearance.skin = value
+	end)
+
+	local hint = Label(parent, L("scAppearanceHint"), "ixSmallFont", Color(180, 180, 180))
+	hint:Dock(TOP)
+	hint:SetWrap(true)
+	hint:SetAutoStretchVertical(true)
+end
+
+--[[ Elementos en el mapa ]]
+
+function PANEL:ElementRow(parent, text, onGoto, onRemove)
+	local row = parent:Add("Panel")
+	row:Dock(TOP)
+	row:SetTall(ROW_CONTROL)
+	row:DockMargin(0, 0, 0, 2)
+	row.Paint = function(this, width, height)
+		surface.SetDrawColor(0, 0, 0, 90)
+		surface.DrawRect(0, 0, width, height)
+	end
+
+	local remove = row:Add("DButton")
+	remove:Dock(RIGHT)
+	remove:SetWide(70)
+	remove:SetText(L("scRemove"))
+	remove.DoClick = onRemove
+
+	local go = row:Add("DButton")
+	go:Dock(RIGHT)
+	go:DockMargin(0, 0, 4, 0)
+	go:SetWide(50)
+	go:SetText(L("scTeleport"))
+	go.DoClick = onGoto
+
+	local label = Label(row, text, "ixSmallFont")
+	label:Dock(FILL)
+	label:DockMargin(8, 0, 0, 0)
+
+	return row
+end
+
+local function Teleport(id, kind, key)
+	net.Start("ixSkillCheckTeleport")
+		net.WriteUInt(id, 32)
+		net.WriteString(kind)
+		net.WriteUInt(key, 32)
+	net.SendToServer()
+end
+
+function PANEL:BuildElements()
+	local parent = self.elementsPanel
+
+	if (!IsValid(parent) or !self.current) then
+		return
+	end
+
+	parent:Clear()
+
+	local id = self.current.id or 0
+	-- la lista sale siempre de los datos del servidor (se aplican al momento, no con "Guardar")
+	local saved = self.interactions[id]
+
+	if (!saved) then
+		local label = Label(parent, L("scElementsSaveFirst"), "ixSmallFont", Color(240, 200, 110))
+		label:Dock(TOP)
+		label:DockMargin(0, 0, 0, SPACING)
+	else
+		local buttons = parent:Add("Panel")
+		buttons:Dock(TOP)
+		buttons:SetTall(ROW_CONTROL)
+		buttons:DockMargin(0, 0, 0, SPACING)
+
+		local place = buttons:Add("DButton")
+		place:Dock(LEFT)
+		place:SetWide(200)
+		place:SetText(L("scPlaceCopies"))
+		place.DoClick = function()
+			self:StartAiming(L("scPlacing"), function()
+				self:SendElements("place")
+				return true
+			end)
+		end
+
+		local addMap = buttons:Add("DButton")
+		addMap:Dock(LEFT)
+		addMap:DockMargin(6, 0, 0, 0)
+		addMap:SetWide(200)
+		addMap:SetText(L("scAddMapEntity"))
+		addMap.DoClick = function()
+			self:StartAiming(L("scPickingMap"), function()
+				self:SendElements("addmap")
+			end)
+		end
+
+		local instances = saved.instances or {}
+		local mapEntities = saved.mapEntities or {}
+
+		for _, instance in ipairs(instances) do
+			local pos = ix.skillcheck.TableToVector(instance.pos)
+
+			self:ElementRow(parent, L("scCopyLabel", instance.uid) .. string.format("   [%d, %d, %d]", pos.x, pos.y, pos.z),
+				function()
+					Teleport(id, "instance", instance.uid)
+				end,
+				function()
+					self:SendElements("remove", function()
+						net.WriteUInt(instance.uid, 32)
+					end)
+				end)
+		end
+
+		for _, entry in ipairs(mapEntities) do
+			self:ElementRow(parent, L("scKindMap") .. ": " .. tostring(entry.label or entry.mapID),
+				function()
+					Teleport(id, "map", entry.mapID)
+				end,
+				function()
+					self:SendElements("removemap", function()
+						net.WriteUInt(entry.mapID, 32)
+					end)
+				end)
+		end
+
+		if (#instances == 0 and #mapEntities == 0 and (self.current.link or 0) == 0) then
+			local none = Label(parent, L("scElementsNone"), "ixSmallFont", Color(240, 120, 100))
+			none:Dock(TOP)
+			none:DockMargin(0, 0, 0, SPACING)
+		end
+	end
+
+	-- también en los elementos de otra interacción (se guarda con "Guardar")
+	local linkOptions = {{0, L("scNone")}}
+
+	for _, otherID in ipairs(self.order) do
+		if (otherID != id) then
+			linkOptions[#linkOptions + 1] = {otherID, self:GetInteractionLabel(otherID)}
+		end
+	end
+
+	self:ComboField(parent, L("scLinkField"), linkOptions, self.current.link or 0, function(value)
+		self.current.link = value or 0
+	end)
+
+	local hint = Label(parent, L("scPlaceHint"), "ixSmallFont", Color(180, 180, 180))
 	hint:Dock(TOP)
 	hint:SetWrap(true)
 	hint:SetAutoStretchVertical(true)
@@ -1131,10 +1266,15 @@ function PANEL:BuildForm()
 	self:CheckField(body, L("scEnabled"), current.enabled, function(value) current.enabled = value end)
 	self:TextField(body, L("scActionText"), current.actionText, function(text) current.actionText = text end, 64)
 
-	-- Elemento
-	self:Header(body, L("scSectionElement"))
-	self.elementPanel = AutoPanel(body)
-	self:BuildElement()
+	-- Aspecto de las copias (se guarda con "Guardar")
+	self:Header(body, L("scSectionAppearance"))
+	self.appearancePanel = AutoPanel(body)
+	self:BuildAppearance()
+
+	-- Dónde está (se aplica al momento)
+	self:Header(body, L("scSectionElements"))
+	self.elementsPanel = AutoPanel(body)
+	self:BuildElements()
 	self:CheckField(body, L("scBlockUse"), current.blockUse, function(value) current.blockUse = value end)
 
 	-- Prueba
